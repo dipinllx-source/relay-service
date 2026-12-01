@@ -1072,10 +1072,13 @@ router.put(
 // 测试Claude OAuth账户连通性（流式响应）- 复用 claudeRelayService
 router.post('/claude-accounts/:accountId/test', authenticateAdmin, async (req, res) => {
   const { accountId } = req.params
+  // 前端测试弹窗的模型下拉会把选择放在 body.model；此前这里没读，导致选择被静默丢弃、
+  // 永远走服务层硬编码默认模型（该默认模型退役后测试必 404）。对齐 openai 路由的接法。
+  const { model } = req.body || {}
 
   try {
     // 直接调用服务层的测试方法
-    await claudeRelayService.testAccountConnection(accountId, res)
+    await claudeRelayService.testAccountConnection(accountId, res, model)
   } catch (error) {
     logger.error(`❌ Failed to test Claude OAuth account:`, error)
     // 错误已在服务层处理，这里仅做日志记录
@@ -1225,6 +1228,8 @@ router.put('/claude-accounts/:accountId/test-config', authenticateAdmin, async (
 // 手动触发账户测试（非流式，返回JSON结果）
 router.post('/claude-accounts/:accountId/test-sync', authenticateAdmin, async (req, res) => {
   const { accountId } = req.params
+  // 与 /test 一致：接住前端模型下拉的选择，避免静默回落到硬编码默认模型
+  const { model } = req.body || {}
 
   try {
     // 检查账户是否存在
@@ -1239,7 +1244,7 @@ router.post('/claude-accounts/:accountId/test-sync', authenticateAdmin, async (r
     logger.info(`🧪 Manual sync test triggered for Claude account: ${accountId}`)
 
     // 执行测试
-    const testResult = await claudeRelayService.testAccountConnectionSync(accountId)
+    const testResult = await claudeRelayService.testAccountConnectionSync(accountId, model)
 
     // 保存测试结果到历史
     await redis.saveAccountTestResult(accountId, 'claude', testResult)

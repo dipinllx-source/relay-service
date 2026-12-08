@@ -53,6 +53,7 @@ const {
   dumpAntigravityStreamEvent,
   dumpAntigravityStreamSummary
 } = require('../utils/antigravityUpstreamResponseDump')
+const { resolveGeminiUsageTokens } = require('../utils/geminiUsage')
 
 // ============================================================================
 // 常量定义
@@ -2132,6 +2133,8 @@ async function handleAnthropicMessagesToGemini(req, res, { vendor, baseModel }) 
       const usageMetadata = payload?.usageMetadata || {}
       const inputTokens = usageMetadata.promptTokenCount || 0
       const outputTokens = resolveUsageOutputTokens(usageMetadata)
+      // 计费口径：input 扣除上游隐式缓存命中量，缓存读取单列；响应侧 input_tokens 保持原口径不变
+      const billingTokens = resolveGeminiUsageTokens(usageMetadata)
       const finishReason = payload?.candidates?.[0]?.finishReason
 
       const stopReason = hasToolUse
@@ -2141,10 +2144,10 @@ async function handleAnthropicMessagesToGemini(req, res, { vendor, baseModel }) 
       if (req.apiKey?.id && (inputTokens > 0 || outputTokens > 0)) {
         const bridgeCosts = await apiKeyService.recordUsage(
           req.apiKey.id,
-          inputTokens,
+          billingTokens.inputTokens,
           outputTokens,
-          0,
-          0,
+          billingTokens.cacheCreateTokens,
+          billingTokens.cacheReadTokens,
           effectiveModel,
           accountId,
           'gemini',
@@ -2157,7 +2160,12 @@ async function handleAnthropicMessagesToGemini(req, res, { vendor, baseModel }) 
         )
         await applyRateLimitTracking(
           req.rateLimitInfo,
-          { inputTokens, outputTokens, cacheCreateTokens: 0, cacheReadTokens: 0 },
+          {
+            inputTokens: billingTokens.inputTokens,
+            outputTokens,
+            cacheCreateTokens: billingTokens.cacheCreateTokens,
+            cacheReadTokens: billingTokens.cacheReadTokens
+          },
           effectiveModel,
           'anthropic-messages',
           req.apiKey?.id,
@@ -2636,6 +2644,8 @@ async function handleAnthropicMessagesToGemini(req, res, { vendor, baseModel }) 
 
       const inputTokens = usageMetadata?.promptTokenCount || 0
       const outputTokens = resolveUsageOutputTokens(usageMetadata)
+      // 计费口径：input 扣除上游隐式缓存命中量，缓存读取单列；响应侧保持原口径不变
+      const billingTokens = resolveGeminiUsageTokens(usageMetadata)
 
       if (currentBlockType === 'text' || currentBlockType === 'thinking') {
         stopCurrentBlock()
@@ -2688,10 +2698,10 @@ async function handleAnthropicMessagesToGemini(req, res, { vendor, baseModel }) 
       if (req.apiKey?.id && (inputTokens > 0 || outputTokens > 0)) {
         const bridgeStreamCosts = await apiKeyService.recordUsage(
           req.apiKey.id,
-          inputTokens,
+          billingTokens.inputTokens,
           outputTokens,
-          0,
-          0,
+          billingTokens.cacheCreateTokens,
+          billingTokens.cacheReadTokens,
           effectiveModel,
           accountId,
           'gemini',
@@ -2704,7 +2714,12 @@ async function handleAnthropicMessagesToGemini(req, res, { vendor, baseModel }) 
         )
         await applyRateLimitTracking(
           req.rateLimitInfo,
-          { inputTokens, outputTokens, cacheCreateTokens: 0, cacheReadTokens: 0 },
+          {
+            inputTokens: billingTokens.inputTokens,
+            outputTokens,
+            cacheCreateTokens: billingTokens.cacheCreateTokens,
+            cacheReadTokens: billingTokens.cacheReadTokens
+          },
           effectiveModel,
           'anthropic-messages-stream',
           req.apiKey?.id,

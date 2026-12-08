@@ -4,6 +4,17 @@ const logger = require('../../utils/logger')
 const { buildAiStudioBearerHeaders } = require('../../utils/googleUpstreamHeaders')
 const config = require('../../../config/config')
 const apiKeyService = require('../apiKeyService')
+const { resolveGeminiUsageTokens } = require('../../utils/geminiUsage')
+const {
+  mapGeminiFinishReason,
+  convertOpenAIToolsToGemini,
+  collectToolCallNames,
+  openaiAssistantToGeminiParts,
+  openaiToolMessageToGeminiPart,
+  createToolCallState,
+  geminiPartsToOpenaiDelta,
+  geminiPartsToOpenaiMessage
+} = require('../../utils/geminiOpenaiTools')
 
 // Gemini API 配置
 const GEMINI_API_BASE = 'https://cloudcode.googleapis.com/v1'
@@ -14,32 +25,63 @@ function createProxyAgent(proxyConfig) {
   return ProxyHelper.createProxyAgent(proxyConfig)
 }
 
-// 转换 OpenAI 消息格式到 Gemini 格式
-function convertMessagesToGemini(messages) {
+// 转换 OpenAI 消息格式到 Gemini 格式（含 tool_calls / tool 角色历史与 tools 声明）
+function convertMessagesToGemini(messages, tools = null, toolChoice = null) {
   const contents = []
   let systemInstruction = ''
+  const nameById = collectToolCallNames(messages)
+
+  const textOf = (content) => {
+    if (typeof content === 'string') {
+      return content
+    }
+    if (Array.isArray(content)) {
+      return content.map((item) => (typeof item === 'string' ? item : item?.text || '')).join('')
+    }
+    return ''
+  }
 
   for (const message of messages) {
     if (message.role === 'system') {
-      systemInstruction += (systemInstruction ? '\n\n' : '') + message.content
+      systemInstruction += (systemInstruction ? '\n\n' : '') + textOf(message.content)
     } else if (message.role === 'user') {
       contents.push({
         role: 'user',
-        parts: [{ text: message.content }]
+        parts: [{ text: textOf(message.content) }]
       })
     } else if (message.role === 'assistant') {
       contents.push({
         role: 'model',
-        parts: [{ text: message.content }]
+        parts: openaiAssistantToGeminiParts(message, textOf)
       })
+    } else if (message.role === 'tool') {
+      const part = openaiToolMessageToGeminiPart(message, nameById)
+      if (part) {
+        const last = contents[contents.length - 1]
+        if (last && last.role === 'user') {
+          last.parts.push(part)
+        } else {
+          contents.push({ role: 'user', parts: [part] })
+        }
+      } else {
+        contents.push({ role: 'user', parts: [{ text: textOf(message.content) }] })
+      }
     }
   }
 
-  return { contents, systemInstruction }
+  const result = { contents, systemInstruction }
+  const toolSpec = convertOpenAIToolsToGemini(tools, toolChoice)
+  if (toolSpec) {
+    result.tools = toolSpec.tools
+    if (toolSpec.toolConfig) {
+      result.toolConfig = toolSpec.toolConfig
+    }
+  }
+  return result
 }
 
-// 转换 Gemini 响应到 OpenAI 格式
-function convertGeminiResponse(geminiResponse, model, stream = false) {
+// 转换 Gemini 响应到 OpenAI 格式（toolCallState 用于流式 tool_calls 索引跨分片复用）
+function convertGeminiResponse(geminiResponse, model, stream = false, toolCallState = null) {
   if (stream) {
     // 流式响应
     const candidate = geminiResponse.candidates?.[0]
@@ -47,8 +89,20 @@ function convertGeminiResponse(geminiResponse, model, stream = false) {
       return null
     }
 
-    const content = candidate.content?.parts?.[0]?.text || ''
-    const finishReason = candidate.finishReason?.toLowerCase()
+    const { content, reasoningContent, toolCalls } = geminiPartsToOpenaiDelta(
+      candidate.content?.parts || [],
+      toolCallState || createToolCallState()
+    )
+    const delta = {}
+    if (content) {
+      delta.content = content
+    }
+    if (reasoningContent) {
+      delta.reasoning_content = reasoningContent
+    }
+    if (toolCalls.length > 0) {
+      delta.tool_calls = toolCalls
+    }
 
     return {
       id: `chatcmpl-${Date.now()}`,
@@ -58,10 +112,9 @@ function convertGeminiResponse(geminiResponse, model, stream = false) {
       choices: [
         {
           index: 0,
-          delta: {
-            content
-          },
-          finish_reason: finishReason === 'stop' ? 'stop' : null
+          delta,
+          // 所有上游终止原因都映射下发，不再只认 STOP（避免客户端裸关流判超时）
+          finish_reason: mapGeminiFinishReason(candidate.finishReason)
         }
       ]
     }
@@ -72,8 +125,8 @@ function convertGeminiResponse(geminiResponse, model, stream = false) {
       throw new Error('No response from Gemini')
     }
 
-    const content = candidate.content?.parts?.[0]?.text || ''
-    const finishReason = candidate.finishReason?.toLowerCase() || 'stop'
+    const message = geminiPartsToOpenaiMessage(candidate.content?.parts || [])
+    const finishReason = mapGeminiFinishReason(candidate.finishReason) || 'stop'
 
     // 计算 token 使用量
     const usage = geminiResponse.usageMetadata || {
@@ -90,10 +143,7 @@ function convertGeminiResponse(geminiResponse, model, stream = false) {
       choices: [
         {
           index: 0,
-          message: {
-            role: 'assistant',
-            content
-          },
+          message,
           finish_reason: finishReason
         }
       ],
@@ -119,6 +169,31 @@ async function* handleStreamResponse(
     promptTokenCount: 0,
     candidatesTokenCount: 0,
     totalTokenCount: 0
+  }
+  const toolCallState = createToolCallState()
+  let terminalSent = false
+  let lastFinishReason = null
+
+  const recordUsageIfNeeded = async () => {
+    if (apiKeyId && totalUsage.totalTokenCount > 0) {
+      const usageTokens = resolveGeminiUsageTokens(totalUsage)
+      await apiKeyService
+        .recordUsage(
+          apiKeyId,
+          usageTokens.inputTokens, // inputTokens（已扣除缓存命中量）
+          usageTokens.outputTokens, // outputTokens
+          usageTokens.cacheCreateTokens,
+          usageTokens.cacheReadTokens, // 上游隐式缓存命中量
+          model,
+          accountId,
+          'gemini',
+          null,
+          requestMeta
+        )
+        .catch((error) => {
+          logger.error('❌ Failed to record Gemini usage:', error)
+        })
+    }
   }
 
   try {
@@ -152,34 +227,27 @@ async function* handleStreamResponse(
             totalUsage = data.usageMetadata
           }
 
+          const rawFinishReason = data.candidates?.[0]?.finishReason || null
+          if (rawFinishReason) {
+            lastFinishReason = rawFinishReason
+          }
+
           // 转换并发送响应
-          const openaiResponse = convertGeminiResponse(data, model, true)
+          const openaiResponse = convertGeminiResponse(data, model, true, toolCallState)
           if (openaiResponse) {
             yield `data: ${JSON.stringify(openaiResponse)}\n\n`
           }
 
-          // 检查是否结束
-          if (data.candidates?.[0]?.finishReason === 'STOP') {
-            // 记录使用量
-            if (apiKeyId && totalUsage.totalTokenCount > 0) {
-              await apiKeyService
-                .recordUsage(
-                  apiKeyId,
-                  totalUsage.promptTokenCount || 0, // inputTokens
-                  totalUsage.candidatesTokenCount || 0, // outputTokens
-                  0, // cacheCreateTokens (Gemini 没有这个概念)
-                  0, // cacheReadTokens (Gemini 没有这个概念)
-                  model,
-                  accountId,
-                  'gemini',
-                  null,
-                  requestMeta
-                )
-                .catch((error) => {
-                  logger.error('❌ Failed to record Gemini usage:', error)
-                })
+          // 检查是否结束（任何上游终止原因都视为终止，映射后已在 chunk 内下发）
+          const mappedFinishReason = mapGeminiFinishReason(rawFinishReason)
+          if (mappedFinishReason) {
+            if (rawFinishReason !== 'STOP') {
+              logger.warn(
+                `⚠️ Gemini upstream terminal finishReason=${rawFinishReason} mapped=${mappedFinishReason}`
+              )
             }
-
+            await recordUsageIfNeeded()
+            terminalSent = true
             yield 'data: [DONE]\n\n'
             return
           }
@@ -199,14 +267,41 @@ async function* handleStreamResponse(
 
         if (jsonData && jsonData !== '[DONE]') {
           const data = JSON.parse(jsonData)
-          const openaiResponse = convertGeminiResponse(data, model, true)
+          if (data.usageMetadata) {
+            totalUsage = data.usageMetadata
+          }
+          const rawFinishReason = data.candidates?.[0]?.finishReason || null
+          if (rawFinishReason) {
+            lastFinishReason = rawFinishReason
+          }
+          const openaiResponse = convertGeminiResponse(data, model, true, toolCallState)
           if (openaiResponse) {
             yield `data: ${JSON.stringify(openaiResponse)}\n\n`
+          }
+          if (mapGeminiFinishReason(rawFinishReason)) {
+            await recordUsageIfNeeded()
+            terminalSent = true
           }
         }
       } catch (e) {
         logger.debug('Error parsing final buffer:', e.message)
       }
+    }
+
+    // 终止兜底：上游未给终止分片（提前关流 / 非 STOP 原因被漏发）时补发，避免客户端裸关流判超时
+    if (!terminalSent) {
+      const mapped = mapGeminiFinishReason(lastFinishReason) || 'stop'
+      logger.warn(
+        `⚠️ Gemini stream ended without terminal chunk; synthesizing finish_reason=${mapped} (upstream=${lastFinishReason || 'none'})`
+      )
+      yield `data: ${JSON.stringify({
+        id: `chatcmpl-${Date.now()}`,
+        object: 'chat.completion.chunk',
+        created: Math.floor(Date.now() / 1000),
+        model,
+        choices: [{ index: 0, delta: {}, finish_reason: mapped }]
+      })}\n\n`
+      await recordUsageIfNeeded()
     }
 
     yield 'data: [DONE]\n\n'
@@ -240,15 +335,22 @@ async function sendGeminiRequest({
   projectId,
   location = 'us-central1',
   accountId = null,
-  requestMeta = null
+  requestMeta = null,
+  tools = null,
+  toolChoice = null
 }) {
   // 确保模型名称格式正确
   if (!model.startsWith('models/')) {
     model = `models/${model}`
   }
 
-  // 转换消息格式
-  const { contents, systemInstruction } = convertMessagesToGemini(messages)
+  // 转换消息格式（含工具声明与工具调用历史）
+  const {
+    contents,
+    systemInstruction,
+    tools: geminiTools,
+    toolConfig
+  } = convertMessagesToGemini(messages, tools, toolChoice)
 
   // 构建请求体
   const requestBody = {
@@ -262,6 +364,12 @@ async function sendGeminiRequest({
 
   if (systemInstruction) {
     requestBody.systemInstruction = { parts: [{ text: systemInstruction }] }
+  }
+  if (geminiTools) {
+    requestBody.tools = geminiTools
+  }
+  if (toolConfig) {
+    requestBody.toolConfig = toolConfig
   }
 
   // 配置请求选项
@@ -315,15 +423,18 @@ async function sendGeminiRequest({
       // 非流式响应
       const openaiResponse = convertGeminiResponse(response.data, model, false)
 
-      // 记录使用量
-      if (apiKeyId && openaiResponse.usage) {
+      // 记录使用量（按上游原始 usageMetadata 拆出缓存命中量）
+      const rawUsageMetadata =
+        response.data?.usageMetadata || response.data?.response?.usageMetadata || null
+      if (apiKeyId && rawUsageMetadata) {
+        const usageTokens = resolveGeminiUsageTokens(rawUsageMetadata)
         await apiKeyService
           .recordUsage(
             apiKeyId,
-            openaiResponse.usage.prompt_tokens || 0,
-            openaiResponse.usage.completion_tokens || 0,
-            0, // cacheCreateTokens
-            0, // cacheReadTokens
+            usageTokens.inputTokens,
+            usageTokens.outputTokens,
+            usageTokens.cacheCreateTokens,
+            usageTokens.cacheReadTokens,
             model,
             accountId,
             'gemini',
@@ -567,5 +678,6 @@ module.exports = {
   getAvailableModels,
   convertMessagesToGemini,
   convertGeminiResponse,
+  handleStreamResponse,
   countTokens
 }

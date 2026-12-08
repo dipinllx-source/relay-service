@@ -10,6 +10,17 @@ const crypto = require('crypto')
 const apiKeyService = require('../services/apiKeyService')
 const { createRequestDetailMeta } = require('../utils/requestDetailHelper')
 const { sanitizeGeminiSystemInstruction } = require('../utils/geminiSystemSanitizer')
+const { resolveGeminiUsageTokens } = require('../utils/geminiUsage')
+const {
+  mapGeminiFinishReason,
+  convertOpenAIToolsToGemini,
+  collectToolCallNames,
+  openaiAssistantToGeminiParts,
+  openaiToolMessageToGeminiPart,
+  createToolCallState,
+  geminiPartsToOpenaiDelta,
+  geminiPartsToOpenaiMessage
+} = require('../utils/geminiOpenaiTools')
 
 // 生成会话哈希
 function generateSessionHash(req) {
@@ -125,6 +136,8 @@ function convertMessagesToGemini(messages) {
     return ''
   }
 
+  const nameById = collectToolCallNames(messages)
+
   for (const message of messages) {
     const textContent = extractTextContent(message.content)
 
@@ -138,8 +151,20 @@ function convertMessagesToGemini(messages) {
     } else if (message.role === 'assistant') {
       contents.push({
         role: 'model',
-        parts: [{ text: textContent }]
+        parts: openaiAssistantToGeminiParts(message, extractTextContent)
       })
+    } else if (message.role === 'tool') {
+      const part = openaiToolMessageToGeminiPart(message, nameById)
+      if (part) {
+        const last = contents[contents.length - 1]
+        if (last && last.role === 'user') {
+          last.parts.push(part)
+        } else {
+          contents.push({ role: 'user', parts: [part] })
+        }
+      } else {
+        contents.push({ role: 'user', parts: [{ text: textContent }] })
+      }
     }
   }
 
@@ -158,8 +183,8 @@ function convertGeminiResponseToOpenAI(geminiResponse, model, stream = false) {
 
     if (actualResponse.candidates && actualResponse.candidates.length > 0) {
       const candidate = actualResponse.candidates[0]
-      const content = candidate.content?.parts?.[0]?.text || ''
-      const finishReason = candidate.finishReason?.toLowerCase() || 'stop'
+      const message = geminiPartsToOpenaiMessage(candidate.content?.parts || [])
+      const finishReason = mapGeminiFinishReason(candidate.finishReason) || 'stop'
 
       // 计算 token 使用量
       const usage = actualResponse.usageMetadata || {
@@ -167,6 +192,7 @@ function convertGeminiResponseToOpenAI(geminiResponse, model, stream = false) {
         candidatesTokenCount: 0,
         totalTokenCount: 0
       }
+      const usageTokens = resolveGeminiUsageTokens(usage)
 
       return {
         id: `chatcmpl-${Date.now()}`,
@@ -176,17 +202,16 @@ function convertGeminiResponseToOpenAI(geminiResponse, model, stream = false) {
         choices: [
           {
             index: 0,
-            message: {
-              role: 'assistant',
-              content
-            },
+            message,
             finish_reason: finishReason
           }
         ],
         usage: {
-          prompt_tokens: usage.promptTokenCount,
-          completion_tokens: usage.candidatesTokenCount,
-          total_tokens: usage.totalTokenCount
+          prompt_tokens: usageTokens.promptTokens,
+          completion_tokens: usageTokens.outputTokens,
+          total_tokens: usageTokens.totalTokens,
+          // 命中上游隐式缓存时透出缓存命中量（OpenAI 口径：prompt_tokens 含缓存部分）
+          prompt_tokens_details: { cached_tokens: usageTokens.cachedTokens }
         }
       }
     } else {
@@ -240,7 +265,10 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       model: bodyModel = 'gemini-2.0-flash-exp',
       temperature = 0.7,
       max_tokens = 4096,
-      stream = false
+      max_completion_tokens: maxCompletionTokens,
+      stream = false,
+      tools = null,
+      tool_choice: toolChoice = null
     } = requestBody
 
     // 检查URL中是否包含stream标识
@@ -288,13 +316,29 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       contents: geminiContents,
       generationConfig: {
         temperature,
-        maxOutputTokens: max_tokens,
+        maxOutputTokens: maxCompletionTokens || max_tokens,
         candidateCount: 1
       }
     }
 
     if (systemInstruction) {
       geminiRequestBody.systemInstruction = { parts: [{ text: systemInstruction }] }
+    }
+
+    // 工具声明：OpenAI tools → Gemini functionDeclarations；Gemini 原生 tools 原样透传
+    if (requestMessages && Array.isArray(tools) && tools.length > 0) {
+      const toolSpec = convertOpenAIToolsToGemini(tools, toolChoice)
+      if (toolSpec) {
+        geminiRequestBody.tools = toolSpec.tools
+        if (toolSpec.toolConfig) {
+          geminiRequestBody.toolConfig = toolSpec.toolConfig
+        }
+      }
+    } else if (Array.isArray(tools) && tools.length > 0 && tools[0]?.functionDeclarations) {
+      geminiRequestBody.tools = tools
+      if (requestBody.toolConfig) {
+        geminiRequestBody.toolConfig = requestBody.toolConfig
+      }
     }
 
     // 上游对 OpenClaw 身份句内容级拒绝（429 掩蔽）；替换为 agy 真实身份句，其余逐字保留
@@ -428,6 +472,41 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
         totalTokenCount: 0
       }
       let usageReported = false // 修复：改为 let 以便后续修改
+      const toolCallState = createToolCallState()
+      let terminalSent = false
+      let lastFinishReason = null
+
+      // 终止收尾：usage chunk（可选）+ [DONE]，保证客户端不会收到裸关流
+      const writeTerminal = (mappedFinishReason, usageMetadata) => {
+        if (terminalSent) {
+          return
+        }
+        terminalSent = true
+        if (usageMetadata) {
+          const streamUsageTokens = resolveGeminiUsageTokens(usageMetadata)
+          const usageChunk = {
+            id: `chatcmpl-${Date.now()}`,
+            object: 'chat.completion.chunk',
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [
+              {
+                index: 0,
+                delta: {},
+                finish_reason: mappedFinishReason
+              }
+            ],
+            usage: {
+              prompt_tokens: streamUsageTokens.promptTokens,
+              completion_tokens: streamUsageTokens.outputTokens,
+              total_tokens: streamUsageTokens.totalTokens,
+              prompt_tokens_details: { cached_tokens: streamUsageTokens.cachedTokens }
+            }
+          }
+          res.write(`data: ${JSON.stringify(usageChunk)}\n\n`)
+        }
+        res.write('data: [DONE]\n\n')
+      }
 
       streamResponse.on('data', (chunk) => {
         try {
@@ -458,21 +537,39 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
 
             try {
               const data = JSON.parse(jsonData)
+              const payload = data.response || data
 
               // 捕获usage数据
-              if (data.response?.usageMetadata) {
-                totalUsage = data.response.usageMetadata
+              if (payload?.usageMetadata) {
+                totalUsage = payload.usageMetadata
                 logger.debug('📊 Captured Gemini usage data:', totalUsage)
               }
 
-              // 转换为 OpenAI 流式格式
-              if (data.response?.candidates && data.response.candidates.length > 0) {
-                const candidate = data.response.candidates[0]
-                const content = candidate.content?.parts?.[0]?.text || ''
-                const { finishReason } = candidate
+              // 转换为 OpenAI 流式格式（tool_calls / reasoning / 全终止原因映射）
+              if (payload?.candidates && payload.candidates.length > 0) {
+                const candidate = payload.candidates[0]
+                const rawFinishReason = candidate.finishReason || null
+                if (rawFinishReason) {
+                  lastFinishReason = rawFinishReason
+                }
+                const mappedFinishReason = mapGeminiFinishReason(rawFinishReason)
+                const { content, reasoningContent, toolCalls } = geminiPartsToOpenaiDelta(
+                  candidate.content?.parts || [],
+                  toolCallState
+                )
 
-                // 只有当有内容或者是结束标记时才发送数据
-                if (content || finishReason === 'STOP') {
+                // 有内容 / 工具调用 / 终止标记时才发送数据
+                if (content || reasoningContent || toolCalls.length > 0 || mappedFinishReason) {
+                  const delta = {}
+                  if (content) {
+                    delta.content = content
+                  }
+                  if (reasoningContent) {
+                    delta.reasoning_content = reasoningContent
+                  }
+                  if (toolCalls.length > 0) {
+                    delta.tool_calls = toolCalls
+                  }
                   const openaiChunk = {
                     id: `chatcmpl-${Date.now()}`,
                     object: 'chat.completion.chunk',
@@ -481,39 +578,22 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
                     choices: [
                       {
                         index: 0,
-                        delta: content ? { content } : {},
-                        finish_reason: finishReason === 'STOP' ? 'stop' : null
+                        delta,
+                        finish_reason: mappedFinishReason
                       }
                     ]
                   }
 
                   res.write(`data: ${JSON.stringify(openaiChunk)}\n\n`)
 
-                  // 如果结束了，添加 usage 信息并发送最终的 [DONE]
-                  if (finishReason === 'STOP') {
-                    // 如果有 usage 数据，添加到最后一个 chunk
-                    if (data.response.usageMetadata) {
-                      const usageChunk = {
-                        id: `chatcmpl-${Date.now()}`,
-                        object: 'chat.completion.chunk',
-                        created: Math.floor(Date.now() / 1000),
-                        model,
-                        choices: [
-                          {
-                            index: 0,
-                            delta: {},
-                            finish_reason: 'stop'
-                          }
-                        ],
-                        usage: {
-                          prompt_tokens: data.response.usageMetadata.promptTokenCount || 0,
-                          completion_tokens: data.response.usageMetadata.candidatesTokenCount || 0,
-                          total_tokens: data.response.usageMetadata.totalTokenCount || 0
-                        }
-                      }
-                      res.write(`data: ${JSON.stringify(usageChunk)}\n\n`)
+                  // 任何上游终止原因都收尾（不再只认 STOP）
+                  if (mappedFinishReason) {
+                    if (rawFinishReason !== 'STOP') {
+                      logger.warn(
+                        `⚠️ Gemini upstream terminal finishReason=${rawFinishReason} mapped=${mappedFinishReason}`
+                      )
                     }
-                    res.write('data: [DONE]\n\n')
+                    writeTerminal(mappedFinishReason, payload.usageMetadata || totalUsage)
                   }
                 }
               }
@@ -537,15 +617,35 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       streamResponse.on('end', async () => {
         logger.info('Stream completed successfully')
 
+        // 终止兜底：上游未给终止分片（提前关流 / 非 STOP 原因）时补发 finish_reason + usage + [DONE]，
+        // 避免 OpenClaw 等客户端判 "Stream ended without finish_reason" 并按 timeout 重试
+        if (!terminalSent && !res.destroyed) {
+          const mapped = mapGeminiFinishReason(lastFinishReason) || 'stop'
+          logger.warn(
+            `⚠️ Gemini stream ended without terminal chunk; synthesizing finish_reason=${mapped} (upstream=${lastFinishReason || 'none'})`
+          )
+          res.write(
+            `data: ${JSON.stringify({
+              id: `chatcmpl-${Date.now()}`,
+              object: 'chat.completion.chunk',
+              created: Math.floor(Date.now() / 1000),
+              model,
+              choices: [{ index: 0, delta: {}, finish_reason: mapped }]
+            })}\n\n`
+          )
+          writeTerminal(mapped, totalUsage.totalTokenCount > 0 ? totalUsage : null)
+        }
+
         // 记录使用统计
         if (!usageReported && totalUsage.totalTokenCount > 0) {
           try {
+            const usageTokens = resolveGeminiUsageTokens(totalUsage)
             await apiKeyService.recordUsage(
               apiKeyData.id,
-              totalUsage.promptTokenCount || 0,
-              totalUsage.candidatesTokenCount || 0,
-              0, // cacheCreateTokens
-              0, // cacheReadTokens
+              usageTokens.inputTokens,
+              usageTokens.outputTokens,
+              usageTokens.cacheCreateTokens,
+              usageTokens.cacheReadTokens,
               model,
               account.id,
               'gemini',
@@ -557,7 +657,7 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
               })
             )
             logger.info(
-              `📊 Recorded Gemini stream usage - Input: ${totalUsage.promptTokenCount}, Output: ${totalUsage.candidatesTokenCount}, Total: ${totalUsage.totalTokenCount}`
+              `📊 Recorded Gemini stream usage - Input: ${usageTokens.inputTokens}, Output: ${usageTokens.outputTokens}, CacheRead: ${usageTokens.cacheReadTokens}, Total: ${usageTokens.totalTokens}`
             )
 
             // 修复：标记 usage 已上报，避免重复上报
@@ -645,15 +745,17 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       // 转换为 OpenAI 格式并返回
       const openaiResponse = convertGeminiResponseToOpenAI(response, model, false)
 
-      // 记录使用统计
-      if (openaiResponse.usage) {
+      // 记录使用统计（按上游原始 usageMetadata 拆出缓存命中量）
+      const rawUsageMetadata = response?.response?.usageMetadata || response?.usageMetadata || null
+      if (rawUsageMetadata) {
         try {
+          const usageTokens = resolveGeminiUsageTokens(rawUsageMetadata)
           await apiKeyService.recordUsage(
             apiKeyData.id,
-            openaiResponse.usage.prompt_tokens || 0,
-            openaiResponse.usage.completion_tokens || 0,
-            0, // cacheCreateTokens
-            0, // cacheReadTokens
+            usageTokens.inputTokens,
+            usageTokens.outputTokens,
+            usageTokens.cacheCreateTokens,
+            usageTokens.cacheReadTokens,
             model,
             account.id,
             'gemini',
@@ -665,7 +767,7 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
             })
           )
           logger.info(
-            `📊 Recorded Gemini usage - Input: ${openaiResponse.usage.prompt_tokens}, Output: ${openaiResponse.usage.completion_tokens}, Total: ${openaiResponse.usage.total_tokens}`
+            `📊 Recorded Gemini usage - Input: ${usageTokens.inputTokens}, Output: ${usageTokens.outputTokens}, CacheRead: ${usageTokens.cacheReadTokens}, Total: ${usageTokens.totalTokens}`
           )
         } catch (error) {
           logger.error('Failed to record Gemini usage:', error)

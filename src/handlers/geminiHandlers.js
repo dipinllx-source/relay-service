@@ -9,7 +9,11 @@ const logger = require('../utils/logger')
 const geminiAccountService = require('../services/account/geminiAccountService')
 const agyCredentialsService = require('../services/agyCredentialsService')
 const geminiApiAccountService = require('../services/account/geminiApiAccountService')
-const { sendGeminiRequest, getAvailableModels } = require('../services/relay/geminiRelayService')
+const {
+  sendGeminiRequest,
+  getAvailableModels,
+  convertMessagesToGemini
+} = require('../services/relay/geminiRelayService')
 const { sendAntigravityRequest } = require('../services/relay/antigravityRelayService')
 const crypto = require('crypto')
 const sessionHelper = require('../utils/sessionHelper')
@@ -24,6 +28,8 @@ const { getSafeMessage } = require('../utils/errorSanitizer')
 const ProxyHelper = require('../utils/proxyHelper')
 const upstreamErrorHelper = require('../utils/upstreamErrorHelper')
 const { createRequestDetailMeta } = require('../utils/requestDetailHelper')
+const { resolveGeminiUsageTokens } = require('../utils/geminiUsage')
+const { mapGeminiFinishReason, geminiPartsToOpenaiMessage } = require('../utils/geminiOpenaiTools')
 
 // 处理 Gemini 上游错误，标记账户为临时不可用
 const handleGeminiUpstreamError = async (
@@ -418,7 +424,10 @@ async function handleMessages(req, res) {
       model = 'gemini-2.5-flash',
       temperature = 0.7,
       max_tokens = 4096,
-      stream = false
+      max_completion_tokens: maxCompletionTokens,
+      stream = false,
+      tools = null,
+      tool_choice: toolChoice = null
     } = req.body
 
     // 验证必需参数
@@ -500,20 +509,31 @@ async function handleMessages(req, res) {
 
     if (isApiAccount) {
       // API 账户：直接调用 Google Gemini API
-      // 转换 OpenAI 格式的 messages 为 Gemini 格式的 contents
-      const contents = messages.map((msg) => ({
-        role: msg.role === 'assistant' ? 'model' : msg.role,
-        parts: [{ text: msg.content }]
-      }))
+      // 转换 OpenAI 格式的 messages 为 Gemini 格式的 contents（含工具声明与工具调用历史）
+      const {
+        contents,
+        systemInstruction,
+        tools: geminiTools,
+        toolConfig
+      } = convertMessagesToGemini(messages, tools, toolChoice)
 
       const requestBody = {
         contents,
         generationConfig: {
           temperature,
-          maxOutputTokens: max_tokens,
+          maxOutputTokens: maxCompletionTokens || max_tokens,
           topP: 0.95,
           topK: 40
         }
+      }
+      if (systemInstruction) {
+        requestBody.systemInstruction = { parts: [{ text: systemInstruction }] }
+      }
+      if (geminiTools) {
+        requestBody.tools = geminiTools
+      }
+      if (toolConfig) {
+        requestBody.toolConfig = toolConfig
       }
 
       // 解析代理配置
@@ -549,6 +569,7 @@ async function handleMessages(req, res) {
         } else {
           // 转换为 OpenAI 兼容格式
           const geminiData = apiResponse.data
+          const candidate = geminiData.candidates?.[0]
           geminiResponse = {
             id: crypto.randomUUID(),
             object: 'chat.completion',
@@ -557,12 +578,10 @@ async function handleMessages(req, res) {
             choices: [
               {
                 index: 0,
-                message: {
-                  role: 'assistant',
-                  content:
-                    geminiData.candidates?.[0]?.content?.parts?.[0]?.text || 'No response generated'
-                },
-                finish_reason: 'stop'
+                message: candidate
+                  ? geminiPartsToOpenaiMessage(candidate.content?.parts || [])
+                  : { role: 'assistant', content: 'No response generated' },
+                finish_reason: mapGeminiFinishReason(candidate?.finishReason) || 'stop'
               }
             ],
             usage: {
@@ -574,12 +593,13 @@ async function handleMessages(req, res) {
 
           // 记录使用统计
           if (geminiData.usageMetadata) {
+            const usageTokens = resolveGeminiUsageTokens(geminiData.usageMetadata)
             await apiKeyService.recordUsage(
               apiKeyData.id,
-              geminiData.usageMetadata.promptTokenCount || 0,
-              geminiData.usageMetadata.candidatesTokenCount || 0,
-              0,
-              0,
+              usageTokens.inputTokens,
+              usageTokens.outputTokens,
+              usageTokens.cacheCreateTokens,
+              usageTokens.cacheReadTokens,
               model,
               accountId,
               'gemini',
@@ -611,7 +631,7 @@ async function handleMessages(req, res) {
           messages,
           model,
           temperature,
-          maxTokens: max_tokens,
+          maxTokens: maxCompletionTokens || max_tokens,
           stream,
           accessToken: await geminiAccountService.resolveAntigravityAccessToken(account),
           proxy: account.proxy,
@@ -619,6 +639,8 @@ async function handleMessages(req, res) {
           signal: abortController.signal,
           projectId: effectiveProjectId,
           accountId: account.id,
+          tools,
+          toolChoice,
           requestMeta: createRequestDetailMeta(req, {
             requestBody: req.body,
             stream
@@ -629,7 +651,7 @@ async function handleMessages(req, res) {
           messages,
           model,
           temperature,
-          maxTokens: max_tokens,
+          maxTokens: maxCompletionTokens || max_tokens,
           stream,
           accessToken: account.accessToken,
           proxy: account.proxy,
@@ -637,6 +659,8 @@ async function handleMessages(req, res) {
           signal: abortController.signal,
           projectId: effectiveProjectId,
           accountId: account.id,
+          tools,
+          toolChoice,
           requestMeta: createRequestDetailMeta(req, {
             requestBody: req.body,
             stream
@@ -704,13 +728,14 @@ async function handleMessages(req, res) {
 
           // 异步记录使用统计
           if (totalUsage.totalTokenCount > 0) {
+            const streamUsageTokens = resolveGeminiUsageTokens(totalUsage)
             apiKeyService
               .recordUsage(
                 apiKeyData.id,
-                totalUsage.promptTokenCount || 0,
-                totalUsage.candidatesTokenCount || 0,
-                0,
-                0,
+                streamUsageTokens.inputTokens,
+                streamUsageTokens.outputTokens,
+                streamUsageTokens.cacheCreateTokens,
+                streamUsageTokens.cacheReadTokens,
                 model,
                 accountId,
                 'gemini',
@@ -723,7 +748,7 @@ async function handleMessages(req, res) {
               )
               .then(() => {
                 logger.info(
-                  `📊 Recorded Gemini API stream usage - Input: ${totalUsage.promptTokenCount}, Output: ${totalUsage.candidatesTokenCount}`
+                  `📊 Recorded Gemini API stream usage - Input: ${streamUsageTokens.inputTokens}, Output: ${streamUsageTokens.outputTokens}, CacheRead: ${streamUsageTokens.cacheReadTokens}`
                 )
               })
               .catch((error) => {
@@ -1735,12 +1760,13 @@ async function handleGenerateContent(req, res) {
     if (response?.response?.usageMetadata) {
       try {
         const usage = response.response.usageMetadata
+        const usageTokens = resolveGeminiUsageTokens(usage)
         const geminiNonStreamCosts = await apiKeyService.recordUsage(
           req.apiKey.id,
-          usage.promptTokenCount || 0,
-          usage.candidatesTokenCount || 0,
-          0,
-          0,
+          usageTokens.inputTokens,
+          usageTokens.outputTokens,
+          usageTokens.cacheCreateTokens,
+          usageTokens.cacheReadTokens,
           model,
           account.id,
           'gemini',
@@ -1752,7 +1778,7 @@ async function handleGenerateContent(req, res) {
           })
         )
         logger.info(
-          `📊 Recorded Gemini usage - Input: ${usage.promptTokenCount}, Output: ${usage.candidatesTokenCount}, Total: ${usage.totalTokenCount}`
+          `📊 Recorded Gemini usage - Input: ${usageTokens.inputTokens}, Output: ${usageTokens.outputTokens}, CacheRead: ${usageTokens.cacheReadTokens}, Total: ${usageTokens.totalTokens}`
         )
 
         await applyRateLimitTracking(
@@ -2092,13 +2118,14 @@ async function handleStreamGenerateContent(req, res) {
 
       // 异步记录使用统计
       if (!usageReported && totalUsage.totalTokenCount > 0) {
+        const streamUsageTokens = resolveGeminiUsageTokens(totalUsage)
         apiKeyService
           .recordUsage(
             req.apiKey.id,
-            totalUsage.promptTokenCount || 0,
-            totalUsage.candidatesTokenCount || 0,
-            0,
-            0,
+            streamUsageTokens.inputTokens,
+            streamUsageTokens.outputTokens,
+            streamUsageTokens.cacheCreateTokens,
+            streamUsageTokens.cacheReadTokens,
             model,
             account.id,
             'gemini',
@@ -2453,12 +2480,13 @@ async function handleStandardGenerateContent(req, res) {
     if (response?.response?.usageMetadata) {
       try {
         const usage = response.response.usageMetadata
+        const usageTokens = resolveGeminiUsageTokens(usage)
         await apiKeyService.recordUsage(
           req.apiKey.id,
-          usage.promptTokenCount || 0,
-          usage.candidatesTokenCount || 0,
-          0,
-          0,
+          usageTokens.inputTokens,
+          usageTokens.outputTokens,
+          usageTokens.cacheCreateTokens,
+          usageTokens.cacheReadTokens,
           model,
           accountId,
           'gemini',
@@ -2470,7 +2498,7 @@ async function handleStandardGenerateContent(req, res) {
           })
         )
         logger.info(
-          `📊 Recorded Gemini usage - Input: ${usage.promptTokenCount}, Output: ${usage.candidatesTokenCount}, Total: ${usage.totalTokenCount}`
+          `📊 Recorded Gemini usage - Input: ${usageTokens.inputTokens}, Output: ${usageTokens.outputTokens}, CacheRead: ${usageTokens.cacheReadTokens}, Total: ${usageTokens.totalTokens}`
         )
       } catch (error) {
         logger.error('Failed to record Gemini usage:', error)
@@ -2898,13 +2926,14 @@ async function handleStandardStreamGenerateContent(req, res) {
       res.end()
 
       if (totalUsage.totalTokenCount > 0) {
+        const streamUsageTokens = resolveGeminiUsageTokens(totalUsage)
         apiKeyService
           .recordUsage(
             req.apiKey.id,
-            totalUsage.promptTokenCount || 0,
-            totalUsage.candidatesTokenCount || 0,
-            0,
-            0,
+            streamUsageTokens.inputTokens,
+            streamUsageTokens.outputTokens,
+            streamUsageTokens.cacheCreateTokens,
+            streamUsageTokens.cacheReadTokens,
             model,
             accountId,
             'gemini',
@@ -2917,7 +2946,7 @@ async function handleStandardStreamGenerateContent(req, res) {
           )
           .then(() => {
             logger.info(
-              `📊 Recorded Gemini stream usage - Input: ${totalUsage.promptTokenCount}, Output: ${totalUsage.candidatesTokenCount}, Total: ${totalUsage.totalTokenCount}`
+              `📊 Recorded Gemini stream usage - Input: ${streamUsageTokens.inputTokens}, Output: ${streamUsageTokens.outputTokens}, CacheRead: ${streamUsageTokens.cacheReadTokens}, Total: ${streamUsageTokens.totalTokens}`
             )
           })
           .catch((error) => {

@@ -3,11 +3,13 @@ const router = express.Router()
 const logger = require('../utils/logger')
 const { authenticateApiKey } = require('../middleware/auth')
 const geminiAccountService = require('../services/account/geminiAccountService')
+const agyCredentialsService = require('../services/agyCredentialsService')
 const unifiedGeminiScheduler = require('../services/scheduler/unifiedGeminiScheduler')
 const { getAvailableModels } = require('../services/relay/geminiRelayService')
 const crypto = require('crypto')
 const apiKeyService = require('../services/apiKeyService')
 const { createRequestDetailMeta } = require('../utils/requestDetailHelper')
+const { sanitizeGeminiSystemInstruction } = require('../utils/geminiSystemSanitizer')
 
 // 生成会话哈希
 function generateSessionHash(req) {
@@ -24,6 +26,11 @@ function generateSessionHash(req) {
 function ensureAntigravityProjectId(account) {
   if (account.projectId) {
     return account.projectId
+  }
+  // 优先复用 agy 在该 HOME 下 onboard 的真实项目（伪造 ag- 项目无许可 → #3501）
+  const agyProject = agyCredentialsService.getAgyProjectId(account)
+  if (agyProject) {
+    return agyProject
   }
   if (account.tempProjectId) {
     return account.tempProjectId
@@ -290,6 +297,11 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       geminiRequestBody.systemInstruction = { parts: [{ text: systemInstruction }] }
     }
 
+    // 上游对 OpenClaw 身份句内容级拒绝（429 掩蔽）；替换为 agy 真实身份句，其余逐字保留
+    if (sanitizeGeminiSystemInstruction(geminiRequestBody)) {
+      logger.info('🧹 Rewrote OpenClaw identity sentence in Gemini systemInstruction')
+    }
+
     // 生成会话哈希用于粘性会话
     sessionHash = generateSessionHash(req)
 
@@ -342,13 +354,8 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       }
     })
 
-    // 获取OAuth客户端
-    const client = await geminiAccountService.getOauthClient(
-      account.accessToken,
-      account.refreshToken,
-      proxyConfig,
-      account.oauthProvider
-    )
+    // 获取OAuth客户端（antigravity/agy 绑定账号走 shim，避免 relay 库无 refresh token 报错）
+    const client = await geminiAccountService.getOauthClientForAccount(account, proxyConfig)
     if (actualStream) {
       // 流式响应
       const oauthProvider = account.oauthProvider || 'gemini-cli'
@@ -681,8 +688,9 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       upstreamTraceId: error?.response?.headers?.['x-cloudaicompanion-trace-id']
     })
 
-    // 处理速率限制
-    if (error.status === 429) {
+    // 处理速率限制（axios 错误的状态在 response.status 上）
+    const effectiveStatus = error.status || error?.response?.status
+    if (effectiveStatus === 429) {
       if (req.apiKey && account && accountSelection) {
         await unifiedGeminiScheduler.markAccountRateLimited(account.id, 'gemini', sessionHash)
       }
@@ -693,9 +701,26 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
       // 客户端断开使用 499 状态码 (Client Closed Request)
       if (error.message === 'Client disconnected') {
         res.status(499).end()
+      } else if (error?.response?.status === 429) {
+        // 上游限流透传：保留 429 与 Retry-After，让客户端退避而非立即重试
+        const retryAfter = error?.response?.headers?.['retry-after']
+        res.setHeader('Retry-After', retryAfter || '30')
+        const upData = error?.response?.data
+        const upMsg =
+          typeof upData === 'string'
+            ? upData
+            : (upData && upData.error && upData.error.message) || ''
+        res.status(429).json({
+          error: {
+            message:
+              upMsg || 'Upstream Gemini rate limited (RESOURCE_EXHAUSTED). Please retry later.',
+            type: 'rate_limit_error',
+            code: 'upstream_rate_limited'
+          }
+        })
       } else {
         // 返回 OpenAI 格式的错误响应
-        const status = error.status || 500
+        const status = effectiveStatus || 500
         const errorResponse = {
           error: error.error || {
             message: error.message || 'Internal server error',
@@ -753,7 +778,7 @@ async function handleGetModels(req, res) {
         models =
           oauthProvider === 'antigravity'
             ? await geminiAccountService.fetchAvailableModelsAntigravity(
-                account.accessToken,
+                await geminiAccountService.resolveAntigravityAccessToken(account),
                 account.proxy,
                 account.refreshToken
               )

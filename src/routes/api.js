@@ -1517,7 +1517,7 @@ router.get('/v1/models', authenticateApiKey, async (req, res) => {
       }
 
       const models = await geminiAccountService.fetchAvailableModelsAntigravity(
-        account.accessToken,
+        await geminiAccountService.resolveAntigravityAccessToken(account),
         proxyConfig,
         account.refreshToken
       )

@@ -7,6 +7,7 @@
 
 const logger = require('../utils/logger')
 const geminiAccountService = require('../services/account/geminiAccountService')
+const agyCredentialsService = require('../services/agyCredentialsService')
 const geminiApiAccountService = require('../services/account/geminiApiAccountService')
 const { sendGeminiRequest, getAvailableModels } = require('../services/relay/geminiRelayService')
 const { sendAntigravityRequest } = require('../services/relay/antigravityRelayService')
@@ -17,6 +18,7 @@ const apiKeyService = require('../services/apiKeyService')
 const redis = require('../models/redis')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
 const { parseSSELine } = require('../utils/sseParser')
+const { buildAiStudioApiKeyHeaders } = require('../utils/googleUpstreamHeaders')
 const axios = require('axios')
 const { getSafeMessage } = require('../utils/errorSanitizer')
 const ProxyHelper = require('../utils/proxyHelper')
@@ -81,11 +83,11 @@ const handleGeminiUpstreamError = async (
  * @param {string} baseUrl - 账户配置的基础地址
  * @param {string} model - 模型名称
  * @param {string} action - API 动作 (generateContent, streamGenerateContent, countTokens)
- * @param {string} apiKey - API Key
+ * @param {string} _apiKey - 已不再拼入 URL（与 sub2api 一致改走 X-Goog-Api-Key 请求头），保留参数兼容调用方
  * @param {object} options - 额外选项 { stream: boolean, listModels: boolean }
  * @returns {string} 完整的 API URL
  */
-function buildGeminiApiUrl(baseUrl, model, action, apiKey, options = {}) {
+function buildGeminiApiUrl(baseUrl, model, action, _apiKey, options = {}) {
   const { stream = false, listModels = false } = options
 
   // 移除末尾的斜杠（如果有）
@@ -130,26 +132,23 @@ function buildGeminiApiUrl(baseUrl, model, action, apiKey, options = {}) {
         )
         cleanPath += '/v1beta/models'
       }
-      const base = cleanQuery ? `${cleanPath}?${cleanQuery}` : cleanPath
-      const separator = base.includes('?') ? '&' : '?'
-      url = `${base}${separator}key=${apiKey}`
+      url = cleanQuery ? `${cleanPath}?${cleanQuery}` : cleanPath
     } else if (isModelsFormat) {
-      url = `${normalizedBaseUrl}?key=${apiKey}`
+      url = normalizedBaseUrl
     } else {
-      url = `${normalizedBaseUrl}/v1beta/models?key=${apiKey}`
+      url = `${normalizedBaseUrl}/v1beta/models`
     }
   } else {
-    const streamParam = stream ? '&alt=sse' : ''
-
     if (isTemplate) {
       // 模板模式: 直接替换占位符（{action} 可选，用户可硬编码 action）
       url = normalizedBaseUrl.replace('{model}', model).replace('{action}', action)
-      const separator = url.includes('?') ? '&' : '?'
-      url += `${separator}key=${apiKey}${streamParam}`
     } else if (isModelsFormat) {
-      url = `${normalizedBaseUrl}/${model}:${action}?key=${apiKey}${streamParam}`
+      url = `${normalizedBaseUrl}/${model}:${action}`
     } else {
-      url = `${normalizedBaseUrl}/v1beta/models/${model}:${action}?key=${apiKey}${streamParam}`
+      url = `${normalizedBaseUrl}/v1beta/models/${model}:${action}`
+    }
+    if (stream) {
+      url += `${url.includes('?') ? '&' : '?'}alt=sse`
     }
   }
 
@@ -532,11 +531,7 @@ async function handleMessages(req, res) {
         method: 'POST',
         url: apiUrl,
         data: requestBody,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': account.apiKey,
-          'x-goog-api-key': account.apiKey
-        },
+        headers: buildAiStudioApiKeyHeaders(account.apiKey),
         responseType: stream ? 'stream' : 'json',
         signal: abortController.signal
       }
@@ -618,7 +613,7 @@ async function handleMessages(req, res) {
           temperature,
           maxTokens: max_tokens,
           stream,
-          accessToken: account.accessToken,
+          accessToken: await geminiAccountService.resolveAntigravityAccessToken(account),
           proxy: account.proxy,
           apiKeyId: apiKeyData.id,
           signal: abortController.signal,
@@ -883,7 +878,7 @@ async function handleModels(req, res) {
         const axiosConfig = {
           method: 'GET',
           url: apiUrl,
-          headers: { 'Content-Type': 'application/json' }
+          headers: buildAiStudioApiKeyHeaders(account.apiKey, { body: false })
         }
         if (proxyConfig) {
           axiosConfig.httpsAgent = ProxyHelper.createProxyAgent(proxyConfig)
@@ -914,7 +909,7 @@ async function handleModels(req, res) {
       models =
         oauthProvider === 'antigravity'
           ? await geminiAccountService.fetchAvailableModelsAntigravity(
-              account.accessToken,
+              await geminiAccountService.resolveAntigravityAccessToken(account),
               account.proxy,
               account.refreshToken
             )
@@ -1090,11 +1085,11 @@ function handleSimpleEndpoint(apiMethod) {
       // 解析账户的代理配置
       const proxyConfig = parseProxyConfig(account)
 
-      const client = await geminiAccountService.getOauthClient(
-        accessToken,
-        refreshToken,
+      const client = await geminiAccountService.getOauthClientForAccount(
+        account,
         proxyConfig,
-        account.oauthProvider
+        accessToken,
+        refreshToken
       )
 
       // 直接转发请求体，不做特殊处理
@@ -1173,11 +1168,11 @@ async function handleLoadCodeAssist(req, res) {
     // 解析账户的代理配置
     const proxyConfig = parseProxyConfig(account)
 
-    const client = await geminiAccountService.getOauthClient(
-      accessToken,
-      refreshToken,
+    const client = await geminiAccountService.getOauthClientForAccount(
+      account,
       proxyConfig,
-      account.oauthProvider
+      accessToken,
+      refreshToken
     )
 
     // 智能处理项目ID
@@ -1276,11 +1271,11 @@ async function handleOnboardUser(req, res) {
     // 解析账户的代理配置
     const proxyConfig = parseProxyConfig(account)
 
-    const client = await geminiAccountService.getOauthClient(
-      accessToken,
-      refreshToken,
+    const client = await geminiAccountService.getOauthClientForAccount(
+      account,
       proxyConfig,
-      account.oauthProvider
+      accessToken,
+      refreshToken
     )
 
     // 智能处理项目ID
@@ -1394,7 +1389,12 @@ async function handleRetrieveUserQuota(req, res) {
     const proxyConfig = parseProxyConfig(account)
 
     // 8. 获取OAuth客户端
-    const client = await geminiAccountService.getOauthClient(accessToken, refreshToken, proxyConfig)
+    const client = await geminiAccountService.getOauthClientForAccount(
+      account,
+      proxyConfig,
+      accessToken,
+      refreshToken
+    )
 
     // 9. 智能处理项目ID（与其他 v1internal 接口保持一致）
     const effectiveProject = projectId || requestProject || null
@@ -1509,7 +1509,7 @@ async function handleCountTokens(req, res) {
         method: 'POST',
         url: apiUrl,
         data: { contents },
-        headers: { 'Content-Type': 'application/json' }
+        headers: buildAiStudioApiKeyHeaders(account.apiKey)
       }
 
       if (proxyConfig) {
@@ -1534,11 +1534,11 @@ async function handleCountTokens(req, res) {
     } else {
       // OAuth 账户
       const { accessToken, refreshToken } = account
-      const client = await geminiAccountService.getOauthClient(
-        accessToken,
-        refreshToken,
+      const client = await geminiAccountService.getOauthClientForAccount(
+        account,
         proxyConfig,
-        account.oauthProvider
+        accessToken,
+        refreshToken
       )
       response = await geminiAccountService.countTokens(client, contents, model, proxyConfig)
     }
@@ -1653,11 +1653,11 @@ async function handleGenerateContent(req, res) {
     // 解析账户的代理配置
     const proxyConfig = parseProxyConfig(account)
 
-    const client = await geminiAccountService.getOauthClient(
-      accessToken,
-      refreshToken,
+    const client = await geminiAccountService.getOauthClientForAccount(
+      account,
       proxyConfig,
-      account.oauthProvider
+      accessToken,
+      refreshToken
     )
 
     // 智能处理项目ID：优先使用配置的 projectId，降级到临时 tempProjectId
@@ -1684,7 +1684,9 @@ async function handleGenerateContent(req, res) {
 
     if (!effectiveProjectId && oauthProvider === 'antigravity') {
       // Antigravity 账号允许没有 projectId：生成一个稳定的临时 projectId 并缓存
-      effectiveProjectId = `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+      effectiveProjectId =
+        agyCredentialsService.getAgyProjectId(account) ||
+        `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
       await geminiAccountService.updateTempProjectId(accountId, effectiveProjectId)
     }
 
@@ -1908,11 +1910,11 @@ async function handleStreamGenerateContent(req, res) {
     // 解析账户的代理配置
     const proxyConfig = parseProxyConfig(account)
 
-    const client = await geminiAccountService.getOauthClient(
-      accessToken,
-      refreshToken,
+    const client = await geminiAccountService.getOauthClientForAccount(
+      account,
       proxyConfig,
-      account.oauthProvider
+      accessToken,
+      refreshToken
     )
 
     // 智能处理项目ID：优先使用配置的 projectId，降级到临时 tempProjectId
@@ -1938,7 +1940,9 @@ async function handleStreamGenerateContent(req, res) {
     }
 
     if (!effectiveProjectId && oauthProvider === 'antigravity') {
-      effectiveProjectId = `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+      effectiveProjectId =
+        agyCredentialsService.getAgyProjectId(account) ||
+        `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
       await geminiAccountService.updateTempProjectId(accountId, effectiveProjectId)
     }
 
@@ -2346,9 +2350,7 @@ async function handleStandardGenerateContent(req, res) {
         method: 'POST',
         url: apiUrl,
         data: actualRequestData,
-        headers: {
-          'Content-Type': 'application/json'
-        }
+        headers: buildAiStudioApiKeyHeaders(account.apiKey)
       }
 
       if (proxyConfig) {
@@ -2371,11 +2373,11 @@ async function handleStandardGenerateContent(req, res) {
       // OAuth 账户
       const { accessToken, refreshToken } = account
       const oauthProvider = account.oauthProvider || 'gemini-cli'
-      const client = await geminiAccountService.getOauthClient(
-        accessToken,
-        refreshToken,
+      const client = await geminiAccountService.getOauthClientForAccount(
+        account,
         proxyConfig,
-        oauthProvider
+        accessToken,
+        refreshToken
       )
 
       let effectiveProjectId = account.projectId || account.tempProjectId || null
@@ -2383,7 +2385,9 @@ async function handleStandardGenerateContent(req, res) {
       if (oauthProvider === 'antigravity') {
         if (!effectiveProjectId) {
           // Antigravity 账号允许没有 projectId：生成一个稳定的临时 projectId 并缓存
-          effectiveProjectId = `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+          effectiveProjectId =
+            agyCredentialsService.getAgyProjectId(account) ||
+            `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
           await geminiAccountService.updateTempProjectId(actualAccountId, effectiveProjectId)
         }
       } else if (!effectiveProjectId) {
@@ -2664,11 +2668,7 @@ async function handleStandardStreamGenerateContent(req, res) {
         method: 'POST',
         url: apiUrl,
         data: actualRequestData,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': account.apiKey,
-          'x-goog-api-key': account.apiKey
-        },
+        headers: buildAiStudioApiKeyHeaders(account.apiKey),
         responseType: 'stream',
         signal: abortController.signal
       }
@@ -2692,11 +2692,11 @@ async function handleStandardStreamGenerateContent(req, res) {
     } else {
       // OAuth 账户
       const { accessToken, refreshToken } = account
-      const client = await geminiAccountService.getOauthClient(
-        accessToken,
-        refreshToken,
+      const client = await geminiAccountService.getOauthClientForAccount(
+        account,
         proxyConfig,
-        account.oauthProvider
+        accessToken,
+        refreshToken
       )
 
       let effectiveProjectId = account.projectId || account.tempProjectId || null
@@ -2705,7 +2705,9 @@ async function handleStandardStreamGenerateContent(req, res) {
 
       if (oauthProvider === 'antigravity') {
         if (!effectiveProjectId) {
-          effectiveProjectId = `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+          effectiveProjectId =
+            agyCredentialsService.getAgyProjectId(account) ||
+            `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
           await geminiAccountService.updateTempProjectId(actualAccountId, effectiveProjectId)
         }
       } else if (!effectiveProjectId) {

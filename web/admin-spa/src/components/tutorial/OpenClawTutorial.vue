@@ -197,7 +197,7 @@
           class="tutorial-step-marker mr-2 flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500 text-xs font-bold text-white sm:mr-3 sm:h-8 sm:w-8 sm:text-sm"
           >4</span
         >
-        配置 Claude / GPT 模型
+        配置 Claude / GPT / Gemini 模型
       </h4>
 
       <TutorialApiKeyInput :placeholder="API_KEY_PLACEHOLDER">
@@ -206,8 +206,8 @@
           <code>{{ envPath }}</code>
           ，并在 OpenClaw 配置中添加指向本服务的模型。配置文件里只保存
           <code>${...}</code>
-          变量引用，不保存明文密钥；重复执行只会更新本服务这一段，不影响你已有的其他模型。 Claude 与
-          GPT 可以使用同一把 Key。
+          变量引用，不保存明文密钥；重复执行只会更新本服务这一段，不影响你已有的其他模型。 Claude、
+          GPT 与 Gemini 可以使用同一把 Key（需具备对应权限）。
         </p>
       </TutorialApiKeyInput>
 
@@ -268,11 +268,42 @@
       </div>
 
       <div
+        class="mb-4 rounded-lg border border-sky-200 bg-white p-3 dark:border-sky-700 dark:bg-gray-800 sm:mb-6 sm:p-4"
+      >
+        <h6
+          class="mb-2 flex items-center text-sm font-medium text-gray-800 dark:text-gray-300 sm:text-base"
+        >
+          <i class="fas fa-gem mr-2 text-sky-500" />
+          配置 Gemini 模型
+        </h6>
+        <p class="mb-3 text-sm text-gray-600 dark:text-gray-400">
+          协议：OpenAI Chat Completions（中转自动转成 Gemini 上游请求），地址：<code>{{
+            geminiCompatBaseUrl
+          }}</code
+          >。在 {{ shellName }} 中整段粘贴执行：
+        </p>
+        <div class="tutorial-command-box">
+          <div
+            v-for="(line, index) in geminiScriptLines"
+            :key="`gemini-${index}`"
+            class="whitespace-nowrap text-gray-300"
+          >
+            {{ line }}
+          </div>
+        </div>
+        <p class="mt-2 text-xs text-gray-600 dark:text-gray-400">
+          执行后默认模型为 <code>{{ geminiPrimary }}</code
+          >，包含：{{ geminiModels.map((m) => m.value).join('、') }}。模型清单来自上游实时列表；
+          gemini-4 族裸名（如 gemini-4-hydrogen）会自动映射到上游 -high 变体。
+        </p>
+      </div>
+
+      <div
         class="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-500/40 dark:bg-blue-950/30 sm:p-4"
       >
         <h6 class="mb-2 text-sm font-medium text-blue-800 dark:text-blue-300 sm:text-base">说明</h6>
         <ul class="space-y-1 text-xs text-blue-700 dark:text-blue-300 sm:text-sm">
-          <li>• 两段脚本可以都执行；最后执行的那段决定默认模型</li>
+          <li>• 三段脚本可以都执行；最后执行的那段决定默认模型</li>
           <li>
             • 输出 <code>Applied ... config update(s)</code> 即表示写入成功；之后重启 Gateway
             让它读取新的 API Key：
@@ -389,6 +420,9 @@
               <div class="whitespace-nowrap text-gray-300">
                 openclaw models list --provider {{ GPT_PROVIDER_ID }}
               </div>
+              <div class="whitespace-nowrap text-gray-300">
+                openclaw models list --provider {{ GEMINI_PROVIDER_ID }}
+              </div>
             </div>
           </div>
 
@@ -402,6 +436,9 @@
               </div>
               <div class="whitespace-nowrap text-gray-300">
                 openclaw agent exec "用一句话介绍你自己" --model {{ gptPrimary }}
+              </div>
+              <div class="whitespace-nowrap text-gray-300">
+                openclaw agent exec "用一句话介绍你自己" --model {{ geminiPrimary }}
               </div>
             </div>
           </div>
@@ -480,8 +517,8 @@
             <ul class="list-inside list-disc space-y-1 text-sm">
               <li>
                 打开 <code>{{ envPath }}</code
-                >，确认 <code>{{ CLAUDE_ENV_KEY }}</code> /
-                <code>{{ GPT_ENV_KEY }}</code> 的值是完整的 API Key
+                >，确认 <code>{{ CLAUDE_ENV_KEY }}</code> / <code>{{ GPT_ENV_KEY }}</code> /
+                <code>{{ GEMINI_ENV_KEY }}</code> 的值是完整的 API Key
               </li>
               <li>修改后执行 <code>openclaw gateway restart</code></li>
             </ul>
@@ -494,6 +531,17 @@
             <p class="mb-2">
               通常是该 API Key 没有 OpenAI 权限，或所在分组暂无可用的 GPT
               账号。请在「实时数据」页查询 Key 的权限，或联系管理员开通。
+            </p>
+          </div>
+        </details>
+
+        <details class="apple-accordion">
+          <summary class="apple-accordion__summary">Gemini 模型返回 404 或 403</summary>
+          <div class="apple-accordion__content">
+            <p class="mb-2">
+              403 多为该 API Key 没有 Gemini 权限或分组暂无可用 Gemini 账号；404
+              多为模型名在上游不存在。gemini-4 族裸名（hydrogen/neon/carbon）已由中转自动映射到
+              -high 变体；其余模型请从管理端「连通性测试」弹窗的实时列表中选择后重试。
             </p>
           </div>
         </details>
@@ -589,13 +637,18 @@ import {
   CLAUDE_PROVIDER_ID,
   DEFAULT_CLAUDE_MODELS,
   DEFAULT_GPT_MODELS,
+  DEFAULT_GEMINI_MODELS,
   GPT_ENV_KEY,
   GPT_MODEL_PATTERN,
   GPT_PROVIDER_ID,
+  GEMINI_ENV_KEY,
+  GEMINI_MODEL_PATTERN,
+  GEMINI_PROVIDER_ID,
   IMAGE_MODEL,
   IMAGE_PROVIDER_ID,
   buildClaudeScriptLines,
   buildGptScriptLines,
+  buildGeminiScriptLines,
   buildImageScriptLines,
   pickModels
 } from '@/utils/openclawTutorialScripts'
@@ -616,10 +669,13 @@ let cachedModels = null
 
 const { currentBaseUrl, openaiBaseUrl: imageBaseUrl } = useTutorialUrls()
 const gptBaseUrl = computed(() => `${currentBaseUrl.value}/v1`)
+// Gemini 走 OpenAI 兼容入口：/openai/gemini/v1（openai-completions 协议）
+const geminiCompatBaseUrl = computed(() => `${imageBaseUrl.value}/gemini/v1`)
 
 const apiKey = tutorialApiKey
 const claudeModels = ref(cachedModels?.claude || DEFAULT_CLAUDE_MODELS)
 const gptModels = ref(cachedModels?.gpt || DEFAULT_GPT_MODELS)
+const geminiModels = ref(cachedModels?.gemini || DEFAULT_GEMINI_MODELS)
 
 const platformName = computed(() => {
   const names = { windows: 'Windows', macos: 'macOS', linux: 'Linux / WSL2' }
@@ -634,12 +690,21 @@ const envPath = computed(() =>
 
 const claudePrimary = computed(() => `${CLAUDE_PROVIDER_ID}/${claudeModels.value[0].value}`)
 const gptPrimary = computed(() => `${GPT_PROVIDER_ID}/${gptModels.value[0].value}`)
+const geminiPrimary = computed(() => `${GEMINI_PROVIDER_ID}/${geminiModels.value[0].value}`)
 
 const claudeScriptLines = computed(() =>
   buildClaudeScriptLines(props.platform, currentBaseUrl.value, claudeModels.value, apiKey.value)
 )
 const gptScriptLines = computed(() =>
   buildGptScriptLines(props.platform, gptBaseUrl.value, gptModels.value, apiKey.value)
+)
+const geminiScriptLines = computed(() =>
+  buildGeminiScriptLines(
+    props.platform,
+    geminiCompatBaseUrl.value,
+    geminiModels.value,
+    apiKey.value
+  )
 )
 
 const imagePrimary = `${IMAGE_PROVIDER_ID}/${IMAGE_MODEL}`
@@ -656,10 +721,12 @@ onMounted(async () => {
     if (result?.success && result.data) {
       cachedModels = {
         claude: pickModels(result.data.claude, CLAUDE_MODEL_PATTERN, DEFAULT_CLAUDE_MODELS),
-        gpt: pickModels(result.data.openai, GPT_MODEL_PATTERN, DEFAULT_GPT_MODELS)
+        gpt: pickModels(result.data.openai, GPT_MODEL_PATTERN, DEFAULT_GPT_MODELS),
+        gemini: pickModels(result.data.gemini, GEMINI_MODEL_PATTERN, DEFAULT_GEMINI_MODELS)
       }
       claudeModels.value = cachedModels.claude
       gptModels.value = cachedModels.gpt
+      geminiModels.value = cachedModels.gemini
     }
   } catch {
     // 拉取失败时保留兜底模型清单

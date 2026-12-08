@@ -1,5 +1,7 @@
+const crypto = require('crypto')
 const express = require('express')
 const geminiAccountService = require('../../services/account/geminiAccountService')
+const agyCredentialsService = require('../../services/agyCredentialsService')
 const accountGroupService = require('../../services/accountGroupService')
 const apiKeyService = require('../../services/apiKeyService')
 const redis = require('../../models/redis')
@@ -511,11 +513,13 @@ router.post('/:id/reset-status', authenticateAdmin, async (req, res) => {
 })
 
 // 测试 Gemini 账户连通性
+// 与真实转发链路（geminiHandlers.handleGenerateContent）保持一致：
+// OAuth 账户走 Code Assist（gemini-cli）或 Antigravity 上游，而不是 AI Studio generativelanguage。
 router.post('/:accountId/test', authenticateAdmin, async (req, res) => {
   const { accountId } = req.params
   const { model = 'gemini-2.5-flash' } = req.body
   const startTime = Date.now()
-  const { extractErrorMessage } = require('../../utils/testPayloadHelper')
+  const { createGeminiTestPayload, extractErrorMessage } = require('../../utils/testPayloadHelper')
 
   try {
     // 获取账户信息
@@ -524,60 +528,104 @@ router.post('/:accountId/test', authenticateAdmin, async (req, res) => {
       return res.status(404).json({ error: 'Account not found' })
     }
 
-    // 确保 token 有效
+    // 确保 token 有效（过期则刷新并落库）。
+    // 例外：antigravity 且绑定了 agy 凭据目录时，relay 自有 OAuth 刷新失败不致命——
+    // 后续改用 agy 借用的凭据，故不在此提前 401。
+    const agyBound =
+      (account.oauthProvider || 'gemini-cli') === 'antigravity' &&
+      !!agyCredentialsService.findRootForAccount(account)
     const tokenResult = await geminiAccountService.ensureValidToken(accountId)
-    if (!tokenResult.success) {
+    if (!tokenResult.success && !agyBound) {
       return res.status(401).json({
         error: 'Token refresh failed',
         message: tokenResult.error
       })
     }
 
-    const { accessToken } = tokenResult
+    const currentAccount = tokenResult.account || account
+    const oauthProvider = currentAccount.oauthProvider || 'gemini-cli'
+    const proxyConfig = parseAccountProxy(currentAccount.proxy)
 
-    // 构造测试请求
-    const axios = require('axios')
-    const { createGeminiTestPayload } = require('../../utils/testPayloadHelper')
-    const { getProxyAgent } = require('../../utils/proxyHelper')
-
-    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
-    const payload = createGeminiTestPayload(model)
-
-    const requestConfig = {
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`
-      },
-      timeout: 30000
+    const client =
+      oauthProvider === 'antigravity'
+        ? await geminiAccountService.getAntigravityOauthClient(currentAccount, proxyConfig)
+        : await geminiAccountService.getOauthClient(
+            tokenResult.accessToken,
+            tokenResult.refreshToken || currentAccount.refreshToken,
+            proxyConfig,
+            oauthProvider
+          )
+    if (!client) {
+      return res.status(401).json({
+        error: 'Token refresh failed',
+        message: 'Failed to obtain access token'
+      })
     }
 
-    // 配置代理
-    if (account.proxy) {
-      const agent = getProxyAgent(account.proxy)
-      if (agent) {
-        requestConfig.httpsAgent = agent
-        requestConfig.httpAgent = agent
+    // 项目 ID：账户配置 > 临时项目 ID > loadCodeAssist（gemini-cli）/ 生成临时 ID（antigravity）
+    let projectId = currentAccount.projectId || currentAccount.tempProjectId || null
+    let loadResponse = null
+    if (!projectId && oauthProvider !== 'antigravity') {
+      loadResponse = await geminiAccountService.loadCodeAssist(client, null, proxyConfig)
+      if (loadResponse?.cloudaicompanionProject) {
+        projectId = loadResponse.cloudaicompanionProject
+        await geminiAccountService.updateTempProjectId(accountId, projectId)
       }
     }
-
-    const response = await axios.post(apiUrl, payload, requestConfig)
-    const latency = Date.now() - startTime
-
-    // 提取响应文本
-    let responseText = ''
-    if (response.data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-      responseText = response.data.candidates[0].content.parts[0].text
+    if (!projectId && oauthProvider === 'antigravity') {
+      // 优先复用 agy 真实项目（伪造 ag- 项目无许可 → #3501）
+      projectId =
+        agyCredentialsService.getAgyProjectId(currentAccount) ||
+        `ag-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+      await geminiAccountService.updateTempProjectId(accountId, projectId)
+    }
+    if (!projectId) {
+      return res.status(403).json({
+        success: false,
+        error: 'Test failed',
+        message: buildMissingProjectMessage(loadResponse),
+        latency: Date.now() - startTime
+      })
     }
 
+    // 思考模型的 thinking token 计入 maxOutputTokens，给足余量避免正文为空
+    const requestData = {
+      model,
+      request: createGeminiTestPayload(model, { maxTokens: 1024 })
+    }
+    const userPromptId = `admin-test-${crypto.randomUUID()}`
+
+    const response =
+      oauthProvider === 'antigravity'
+        ? await geminiAccountService.generateContentAntigravity(
+            client,
+            requestData,
+            userPromptId,
+            projectId,
+            null,
+            proxyConfig
+          )
+        : await geminiAccountService.generateContent(
+            client,
+            requestData,
+            userPromptId,
+            projectId,
+            null,
+            proxyConfig
+          )
+    const latency = Date.now() - startTime
+
+    const responseText = extractGeminiResponseText(response)
+
     logger.success(
-      `✅ Gemini account test passed: ${account.name} (${accountId}), latency: ${latency}ms`
+      `✅ Gemini account test passed: ${currentAccount.name} (${accountId}), provider: ${oauthProvider}, latency: ${latency}ms`
     )
 
     return res.json({
       success: true,
       data: {
         accountId,
-        accountName: account.name,
+        accountName: currentAccount.name,
         model,
         latency,
         responseText: responseText.substring(0, 200)
@@ -595,5 +643,58 @@ router.post('/:accountId/test', authenticateAdmin, async (req, res) => {
     })
   }
 })
+
+// loadCodeAssist 未分配项目时，把 Google 返回的不可用层级原因带给管理员（如 free-tier: UNSUPPORTED_CLIENT）
+function buildMissingProjectMessage(loadResponse) {
+  const base =
+    'This account requires a project ID to be configured. Please configure a project ID in the account settings.'
+  const ineligible = (loadResponse?.ineligibleTiers || [])
+    .map((tier) => {
+      const name = tier.tierName || tier.tierId || 'unknown tier'
+      const reason = [tier.reasonCode, tier.reasonMessage].filter(Boolean).join(': ')
+      return reason ? `${name} (${reason})` : name
+    })
+    .filter(Boolean)
+  const needsProject = (loadResponse?.allowedTiers || [])
+    .filter((tier) => tier.userDefinedCloudaicompanionProject)
+    .map((tier) => tier.name || tier.id)
+
+  const details = []
+  if (ineligible.length > 0) {
+    details.push(`Ineligible: ${ineligible.join('; ')}`)
+  }
+  if (needsProject.length > 0) {
+    details.push(`Requires a GCP project: ${needsProject.join(', ')}`)
+  }
+  return details.length > 0 ? `${base} ${details.join('. ')}` : base
+}
+
+function parseAccountProxy(proxy) {
+  if (!proxy) {
+    return null
+  }
+  if (typeof proxy !== 'string') {
+    return proxy
+  }
+  try {
+    return JSON.parse(proxy)
+  } catch (error) {
+    logger.warn('⚠️ Failed to parse Gemini account proxy configuration:', error.message)
+    return null
+  }
+}
+
+// Code Assist / Antigravity 返回 { response: { candidates } }，兼容直接返回 candidates 的情况；跳过 thought 片段
+function extractGeminiResponseText(response) {
+  const payload = response?.response || response
+  const parts = payload?.candidates?.[0]?.content?.parts
+  if (!Array.isArray(parts)) {
+    return ''
+  }
+  return parts
+    .filter((part) => typeof part?.text === 'string' && !part.thought)
+    .map((part) => part.text)
+    .join('')
+}
 
 module.exports = router

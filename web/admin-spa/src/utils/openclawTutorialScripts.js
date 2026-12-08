@@ -1,5 +1,5 @@
 /**
- * OpenClaw 教程中「配置 Claude / 配置 GPT / 配置生图」脚本的生成器。
+ * OpenClaw 教程中「配置 Claude / 配置 GPT / 配置 Gemini / 配置生图」脚本的生成器。
  *
  * 与 OpenClawTutorial.vue 拆开成纯函数，便于在 Node 中生成同一份脚本做端到端校验
  * （执行脚本 → openclaw config patch → 真实请求中转服务）。
@@ -18,8 +18,10 @@ export const API_KEY_PLACEHOLDER = '你的API密钥'
 
 export const CLAUDE_PROVIDER_ID = 'relay-claude'
 export const GPT_PROVIDER_ID = 'relay-gpt'
+export const GEMINI_PROVIDER_ID = 'relay-gemini'
 export const CLAUDE_ENV_KEY = 'RELAY_CLAUDE_API_KEY'
 export const GPT_ENV_KEY = 'RELAY_GPT_API_KEY'
+export const GEMINI_ENV_KEY = 'RELAY_GEMINI_API_KEY'
 
 // 生图走 OpenClaw 内置 openai 生图 provider：配置了 apiKey 时直连 <baseUrl>/images/*，
 // 模型名原样透传给中转（中转 /openai/images/* 接受任意 gpt-image-* 模型）。
@@ -29,6 +31,7 @@ export const IMAGE_TIMEOUT_MS = 180000
 
 export const CLAUDE_MODEL_PATTERN = /^claude-/
 export const GPT_MODEL_PATTERN = /^gpt-\d/
+export const GEMINI_MODEL_PATTERN = /^gemini-/
 
 const MAX_MODELS = 4
 const CONTEXT_WINDOW = 200000
@@ -47,6 +50,13 @@ export const DEFAULT_GPT_MODELS = [
   { value: 'gpt-5.6-terra', label: 'GPT-5.6-Terra' },
   { value: 'gpt-5.6-luna', label: 'GPT-5.6-Luna' },
   { value: 'gpt-5.5', label: 'GPT-5.5' }
+]
+
+export const DEFAULT_GEMINI_MODELS = [
+  { value: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { value: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+  { value: 'gemini-3-pro-preview', label: 'Gemini 3 Pro Preview' },
+  { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' }
 ]
 
 /** 从 /apiStats/models 的某一分组里挑出前几个匹配的模型，没有则用兜底清单 */
@@ -127,6 +137,19 @@ export const buildGptScriptLines = (platform, baseUrl, models, apiKey) =>
   buildScript(platform, apiKey, {
     providerId: GPT_PROVIDER_ID,
     envKey: GPT_ENV_KEY,
+    baseUrl,
+    api: 'openai-completions',
+    models
+  })
+
+/**
+ * Gemini：OpenAI Chat Completions 协议，baseUrl 为 <服务地址>/openai/gemini/v1。
+ * 中转在该路径把 OpenAI 请求转成 Gemini 上游请求；gemini-4 族裸名会自动映射到 -high 变体。
+ */
+export const buildGeminiScriptLines = (platform, baseUrl, models, apiKey) =>
+  buildScript(platform, apiKey, {
+    providerId: GEMINI_PROVIDER_ID,
+    envKey: GEMINI_ENV_KEY,
     baseUrl,
     api: 'openai-completions',
     models

@@ -50,6 +50,11 @@ jest.mock('../src/services/account/openaiAccountService', () => ({
   clearModelsCache: jest.fn()
 }))
 
+jest.mock('../src/services/account/geminiAccountService', () => ({
+  fetchAvailableModels: jest.fn(async () => [{ id: 'gemini-4-neon-high', owned_by: 'antigravity' }]),
+  clearModelsCache: jest.fn()
+}))
+
 const redis = require('../src/models/redis')
 const openaiAccountService = require('../src/services/account/openaiAccountService')
 const catalog = require('../src/services/modelCatalogService')
@@ -107,8 +112,9 @@ describe('modelCatalogService codex 段', () => {
 
     const results = await catalog.refresh({ force: true, trigger: 'admin' })
 
-    expect(Object.keys(results)).toEqual(['claude', 'openai', 'codex'])
+    expect(Object.keys(results)).toEqual(['claude', 'openai', 'gemini', 'codex'])
     expect(results.codex.updated).toBe(true)
+    expect(results.gemini.updated).toBe(true)
     // 只有 openai 段清了一次
     expect(openaiAccountService.clearModelsCache).toHaveBeenCalledTimes(1)
   })

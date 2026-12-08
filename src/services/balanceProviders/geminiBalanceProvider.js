@@ -197,7 +197,9 @@ class GeminiBalanceProvider extends BaseBalanceProvider {
       return { balance: null, currency: 'USD', queryMethod: 'local' }
     }
 
-    const accessToken = String(account?.accessToken || '').trim()
+    const accessToken = String(
+      (await geminiAccountService.resolveAntigravityAccessToken(account)) || ''
+    ).trim()
     const refreshToken = String(account?.refreshToken || '').trim()
     const proxyConfig = account?.proxyConfig || account?.proxy || null
 

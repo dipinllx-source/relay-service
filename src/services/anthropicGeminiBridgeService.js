@@ -36,6 +36,7 @@ const logger = require('../utils/logger')
 const { getProjectRoot } = require('../utils/projectPaths')
 const { createRequestDetailMeta } = require('../utils/requestDetailHelper')
 const geminiAccountService = require('./account/geminiAccountService')
+const agyCredentialsService = require('./agyCredentialsService')
 const unifiedGeminiScheduler = require('./scheduler/unifiedGeminiScheduler')
 const sessionHelper = require('../utils/sessionHelper')
 const signatureCache = require('../utils/signatureCache')
@@ -102,6 +103,11 @@ This information may or may not be relevant to the coding task, it is up for you
 function ensureAntigravityProjectId(account) {
   if (account.projectId) {
     return account.projectId
+  }
+  // 优先复用 agy 在该 HOME 下 onboard 的真实项目（伪造 ag- 项目无许可 → #3501）
+  const agyProject = agyCredentialsService.getAgyProjectId(account)
+  if (agyProject) {
+    return agyProject
   }
   if (account.tempProjectId) {
     return account.tempProjectId
@@ -1936,12 +1942,7 @@ async function handleAnthropicMessagesToGemini(req, res, { vendor, baseModel }) 
     }
   }
 
-  const client = await geminiAccountService.getOauthClient(
-    account.accessToken,
-    account.refreshToken,
-    proxyConfig,
-    account.oauthProvider
-  )
+  const client = await geminiAccountService.getAntigravityOauthClient(account, proxyConfig)
 
   let { projectId } = account
   if (vendor === 'antigravity') {
@@ -3055,12 +3056,7 @@ async function handleAnthropicCountTokensToGemini(req, res, { vendor }) {
     }
   }
 
-  const client = await geminiAccountService.getOauthClient(
-    account.accessToken,
-    account.refreshToken,
-    proxyConfig,
-    account.oauthProvider
-  )
+  const client = await geminiAccountService.getAntigravityOauthClient(account, proxyConfig)
 
   const normalizedMessages = normalizeAnthropicMessages(req.body.messages || [], { vendor })
   const toolUseIdToName = buildToolUseIdToNameMap(normalizedMessages || [])

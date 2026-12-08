@@ -471,6 +471,19 @@
                             </span>
                           </div>
                           <div
+                            v-if="account.oauthProvider === 'antigravity' && account.agyHome"
+                            class="flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 dark:border-purple-700 dark:bg-purple-900/30"
+                            :title="account.agyHome"
+                          >
+                            <i
+                              class="fas fa-folder-open text-xs text-purple-600 dark:text-purple-400"
+                            />
+                            <span
+                              class="max-w-[180px] truncate font-mono text-xs text-purple-700 dark:text-purple-300"
+                              >{{ account.agyHome }}</span
+                            >
+                          </div>
+                          <div
                             v-else-if="account.platform === 'claude-console'"
                             class="flex items-center gap-1.5 rounded-lg border border-purple-200 bg-gradient-to-r from-purple-100 to-pink-100 px-2.5 py-1"
                           >
@@ -1466,6 +1479,19 @@
               >
                 配置余额脚本
               </button>
+            </div>
+          </div>
+
+          <!-- Antigravity agy 凭据目录（HOME） -->
+          <div
+            v-if="account.platform === 'gemini' && account.oauthProvider === 'antigravity'"
+            class="mb-3"
+          >
+            <p class="mb-1 text-xs text-gray-500 dark:text-gray-400">agy 凭据目录 (HOME)</p>
+            <div
+              class="break-all rounded-lg bg-gray-50 p-2 font-mono text-xs text-gray-700 dark:bg-gray-700/70 dark:text-gray-300"
+            >
+              {{ account.agyHome || '未绑定（回退账号自有 OAuth 凭据）' }}
             </div>
           </div>
 

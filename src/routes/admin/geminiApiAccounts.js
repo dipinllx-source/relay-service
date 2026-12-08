@@ -5,6 +5,7 @@ const accountGroupService = require('../../services/accountGroupService')
 const redis = require('../../models/redis')
 const { authenticateAdmin } = require('../../middleware/auth')
 const logger = require('../../utils/logger')
+const { buildAiStudioApiKeyHeaders } = require('../../utils/googleUpstreamHeaders')
 const webhookNotifier = require('../../utils/webhookNotifier')
 const { pruneDanglingGroupRefs } = require('./utils')
 
@@ -514,7 +515,7 @@ router.post('/gemini-api-accounts/:accountId/test', authenticateAdmin, async (re
 
     const payload = createGeminiTestPayload(model, { prompt, maxTokens })
     const requestConfig = {
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAiStudioApiKeyHeaders(account.apiKey),
       timeout: 60000,
       responseType: 'stream',
       validateStatus: () => true,

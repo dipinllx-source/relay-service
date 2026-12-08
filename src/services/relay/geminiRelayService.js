@@ -1,6 +1,7 @@
 const axios = require('axios')
 const ProxyHelper = require('../../utils/proxyHelper')
 const logger = require('../../utils/logger')
+const { buildAiStudioBearerHeaders } = require('../../utils/googleUpstreamHeaders')
 const config = require('../../../config/config')
 const apiKeyService = require('../apiKeyService')
 
@@ -278,10 +279,7 @@ async function sendGeminiRequest({
   const axiosConfig = {
     method: 'POST',
     url: apiUrl,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json'
-    },
+    headers: buildAiStudioBearerHeaders(accessToken),
     data: requestBody,
     timeout: config.requestTimeout || 600000
   }
@@ -394,9 +392,7 @@ async function getAvailableModels(accessToken, proxy, projectId, location = 'us-
   const axiosConfig = {
     method: 'GET',
     url: apiUrl,
-    headers: {
-      Authorization: `Bearer ${accessToken}`
-    },
+    headers: buildAiStudioBearerHeaders(accessToken, { body: false }),
     timeout: config.requestTimeout || 600000
   }
 
@@ -493,11 +489,7 @@ async function countTokens({
   const axiosConfig = {
     method: 'POST',
     url: apiUrl,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      'X-Goog-User-Project': projectId || undefined
-    },
+    headers: buildAiStudioBearerHeaders(accessToken),
     data: requestBody,
     timeout: config.requestTimeout || 600000
   }

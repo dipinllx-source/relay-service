@@ -20,7 +20,7 @@ const redis = require('../models/redis')
 const logger = require('../utils/logger')
 const config = require('../../config/config')
 
-const SEGMENTS = ['claude', 'openai']
+const SEGMENTS = ['claude', 'openai', 'gemini']
 // codex 段：Codex 原生目录（完整 ModelInfo），供 GET /openai/codex/models。
 // 不放进 SEGMENTS —— 管理台的清单展示按 {id} 简表渲染；但刷新默认带上它，
 // 保证管理台「强制刷新」时一并更新。
@@ -72,6 +72,9 @@ class ModelCatalogService {
     if (segment === 'openai') {
       return require('./account/openaiAccountService').fetchAvailableModels()
     }
+    if (segment === 'gemini') {
+      return require('./account/geminiAccountService').fetchAvailableModels()
+    }
     if (segment === 'codex') {
       return require('./account/openaiAccountService').fetchCodexNativeModels()
     }
@@ -89,7 +92,9 @@ class ModelCatalogService {
       const service =
         segment === 'claude'
           ? require('./account/claudeAccountService')
-          : require('./account/openaiAccountService')
+          : segment === 'gemini'
+            ? require('./account/geminiAccountService')
+            : require('./account/openaiAccountService')
       if (typeof service.clearModelsCache === 'function') {
         service.clearModelsCache()
       }
@@ -199,6 +204,10 @@ class ModelCatalogService {
 
   getOpenAIModels() {
     return this.getModels('openai')
+  }
+
+  getGeminiModels() {
+    return this.getModels('gemini')
   }
 
   /**

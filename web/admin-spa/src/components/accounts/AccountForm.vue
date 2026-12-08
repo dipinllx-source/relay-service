@@ -505,6 +505,43 @@
                         <label
                           class="group relative flex cursor-pointer items-center rounded-md border p-2 transition-all"
                           :class="[
+                            form.platform === 'gemini-antigravity'
+                              ? 'border-purple-500 bg-purple-50 dark:border-purple-400 dark:bg-purple-900/30'
+                              : 'border-gray-300 bg-white hover:border-purple-400 hover:bg-purple-50/50 dark:border-gray-600 dark:bg-gray-700 dark:hover:border-purple-500 dark:hover:bg-purple-900/20'
+                          ]"
+                        >
+                          <input
+                            v-model="form.platform"
+                            class="sr-only"
+                            type="radio"
+                            value="gemini-antigravity"
+                          />
+                          <div class="flex items-center gap-2">
+                            <i
+                              class="fas fa-rocket text-sm text-purple-600 dark:text-purple-400"
+                            ></i>
+                            <div>
+                              <span
+                                class="block text-xs font-medium text-gray-900 dark:text-gray-100"
+                                >Antigravity</span
+                              >
+                              <span class="text-xs text-gray-500 dark:text-gray-400">agy CLI</span>
+                            </div>
+                          </div>
+                          <span
+                            class="absolute -top-2 left-2 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                            >推荐</span
+                          >
+                          <div
+                            v-if="form.platform === 'gemini-antigravity'"
+                            class="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-purple-500"
+                          >
+                            <i class="fas fa-check text-xs text-white"></i>
+                          </div>
+                        </label>
+                        <label
+                          class="group relative flex cursor-pointer items-center rounded-md border p-2 transition-all"
+                          :class="[
                             form.platform === 'gemini'
                               ? 'border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-900/30'
                               : 'border-gray-300 bg-white hover:border-blue-400 hover:bg-blue-50/50 dark:border-gray-600 dark:bg-gray-700 dark:hover:border-blue-500 dark:hover:bg-blue-900/20'
@@ -533,40 +570,6 @@
                             <i class="fas fa-check text-xs text-white"></i>
                           </div>
                         </label>
-                        <label
-                          class="group relative flex cursor-pointer items-center rounded-md border p-2 transition-all"
-                          :class="[
-                            form.platform === 'gemini-antigravity'
-                              ? 'border-purple-500 bg-purple-50 dark:border-purple-400 dark:bg-purple-900/30'
-                              : 'border-gray-300 bg-white hover:border-purple-400 hover:bg-purple-50/50 dark:border-gray-600 dark:bg-gray-700 dark:hover:border-purple-500 dark:hover:bg-purple-900/20'
-                          ]"
-                        >
-                          <input
-                            v-model="form.platform"
-                            class="sr-only"
-                            type="radio"
-                            value="gemini-antigravity"
-                          />
-                          <div class="flex items-center gap-2">
-                            <i
-                              class="fas fa-rocket text-sm text-purple-600 dark:text-purple-400"
-                            ></i>
-                            <div>
-                              <span
-                                class="block text-xs font-medium text-gray-900 dark:text-gray-100"
-                                >Antigravity</span
-                              >
-                              <span class="text-xs text-gray-500 dark:text-gray-400">OAuth</span>
-                            </div>
-                          </div>
-                          <div
-                            v-if="form.platform === 'gemini-antigravity'"
-                            class="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-purple-500"
-                          >
-                            <i class="fas fa-check text-xs text-white"></i>
-                          </div>
-                        </label>
-
                         <label
                           class="group relative flex cursor-pointer items-center rounded-md border p-2 transition-all"
                           :class="[
@@ -654,6 +657,24 @@
                   >添加方式</label
                 >
                 <div class="flex flex-wrap gap-4">
+                  <label
+                    v-if="form.platform === 'gemini-antigravity'"
+                    class="relative flex cursor-pointer items-center"
+                  >
+                    <input
+                      v-model="form.addType"
+                      class="mr-2 text-purple-600 focus:ring-purple-500 dark:border-gray-600 dark:bg-gray-700"
+                      type="radio"
+                      value="agy"
+                    />
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      agy CLI 授权
+                    </span>
+                    <span
+                      class="ml-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                      >推荐</span
+                    >
+                  </label>
                   <label class="flex cursor-pointer items-center">
                     <input
                       v-model="form.addType"
@@ -665,7 +686,10 @@
                       >手动输入 Access Token</span
                     >
                   </label>
-                  <label class="flex cursor-pointer items-center">
+                  <label
+                    v-if="form.platform !== 'gemini-antigravity'"
+                    class="flex cursor-pointer items-center"
+                  >
                     <input
                       v-model="form.addType"
                       class="mr-2 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
@@ -703,6 +727,87 @@
                     >
                   </label>
                 </div>
+              </div>
+
+              <!-- Antigravity agy CLI 授权引导（隔离目录，多账号互不干扰） -->
+              <div
+                v-if="!isEdit && form.platform === 'gemini-antigravity' && form.addType === 'agy'"
+                class="rounded-lg border border-purple-200 bg-purple-50 p-5 dark:border-purple-700 dark:bg-purple-900/30"
+              >
+                <div class="mb-3 flex items-center justify-between">
+                  <h4 class="font-semibold text-purple-900 dark:text-purple-200">
+                    <i class="fas fa-rocket mr-2" />agy CLI 授权引导
+                  </h4>
+                  <button
+                    class="text-xs text-purple-600 hover:underline dark:text-purple-300"
+                    type="button"
+                    @click="regenerateAgyDir"
+                  >
+                    <i class="fas fa-sync-alt mr-1" />换一个目录
+                  </button>
+                </div>
+                <p class="mb-3 text-xs text-purple-800 dark:text-purple-300">
+                  每个账号使用独立的 HOME
+                  目录隔离凭据。在服务器上按顺序执行以下步骤，完成后点「创建」，
+                  系统会自动把该目录绑定为本账号的凭据来源（agyHome），后续过期由服务自动调用 agy
+                  刷新。
+                </p>
+                <ol class="space-y-3 text-sm text-gray-800 dark:text-gray-200">
+                  <li>
+                    <span class="font-medium">1. 创建隔离目录</span>
+                    <div class="mt-1 flex items-center gap-2">
+                      <code
+                        class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                        >mkdir -p {{ agyHome }}</code
+                      >
+                      <button
+                        class="text-xs text-purple-600 hover:underline dark:text-purple-300"
+                        type="button"
+                        @click="copyAgyText(`mkdir -p ${agyHome}`)"
+                      >
+                        复制
+                      </button>
+                    </div>
+                  </li>
+                  <li>
+                    <span class="font-medium">2. 以隔离 HOME 启动 agy 登录（需终端 TTY）</span>
+                    <div class="mt-1 flex items-center gap-2">
+                      <code
+                        class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                        >HOME={{ agyHome }} agy</code
+                      >
+                      <button
+                        class="text-xs text-purple-600 hover:underline dark:text-purple-300"
+                        type="button"
+                        @click="copyAgyText(`HOME=${agyHome} agy`)"
+                      >
+                        复制
+                      </button>
+                    </div>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      远程执行请用 <code>ssh -t</code> 保留 TTY，否则 agy 报 could not open TTY。
+                    </p>
+                  </li>
+                  <li>
+                    <span class="font-medium">3. 浏览器完成登录</span>
+                    <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                      复制 TUI 给出的授权 URL 到浏览器，用目标 Google 账号登录并同意。
+                    </p>
+                  </li>
+                  <li>
+                    <span class="font-medium">4. 回填授权码</span>
+                    <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                      浏览器回调到 localhost 打不开时，从地址栏复制 <code>code=</code> 后的授权码，
+                      回 TUI 粘贴（提示 Please enter the authorization code.）。
+                    </p>
+                  </li>
+                  <li>
+                    <span class="font-medium">5. 确认凭据落盘</span>
+                    <p class="mt-1 break-all font-mono text-xs text-gray-600 dark:text-gray-400">
+                      {{ agyHome }}/.gemini/antigravity-cli/antigravity-oauth-token
+                    </p>
+                  </li>
+                </ol>
               </div>
 
               <div>
@@ -4535,7 +4640,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
-import { showToast } from '@/utils/tools'
+import { showToast, copyText } from '@/utils/tools'
 
 import * as httpApis from '@/utils/http_apis'
 import { useAccountsStore } from '@/stores/accounts'
@@ -6153,9 +6258,13 @@ const createAccount = async () => {
       data.isActive = form.value.isActive !== false
       data.schedulable = form.value.schedulable !== false
     } else if (form.value.platform === 'gemini-antigravity') {
-      // Antigravity OAuth - set oauthProvider, submission happens below
+      // Antigravity - set oauthProvider, submission happens below
       data.oauthProvider = 'antigravity'
       data.priority = form.value.priority || 50
+      // agy CLI 引导模式：绑定隔离凭据目录，token 由服务侧借用 agy 凭据提供
+      if (form.value.addType === 'agy') {
+        data.agyHome = agyHome.value
+      }
     } else if (form.value.platform === 'gemini-api') {
       // Gemini API 账户特定数据
       data.baseUrl = form.value.baseUrl || 'https://generativelanguage.googleapis.com'
@@ -6800,6 +6909,19 @@ const handleApiKeyRefresh = async () => {
 }
 
 // 监听平台变化，重置表单
+// ===== Antigravity agy CLI 引导：隔离目录（多账号互不干扰）=====
+const AGY_ROOT_BASE = '/opt/agy-accounts'
+const agyDirName = ref('')
+const agyHome = computed(() => (agyDirName.value ? `${AGY_ROOT_BASE}/${agyDirName.value}` : ''))
+const regenerateAgyDir = () => {
+  const uuid = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
+  agyDirName.value = `agy-${uuid.replace(/-/g, '').slice(0, 8)}`
+}
+// 复用共享 copyText：navigator.clipboard 仅在安全上下文(HTTPS/localhost)可用，
+// 管理端常走 HTTP，需 execCommand('copy') 回退，否则复制必失败。
+const copyAgyText = (text) => copyText(text)
+regenerateAgyDir()
+
 watch(
   () => form.value.platform,
   (newPlatform) => {
@@ -6811,6 +6933,10 @@ watch(
       newPlatform === 'openai-responses'
     ) {
       form.value.addType = 'manual' // Claude Console、CCR、Bedrock 和 OpenAI-Responses 只支持手动模式
+    } else if (newPlatform === 'gemini-antigravity') {
+      // Antigravity 默认且推荐 agy CLI 引导；原有 OAuth 接入方式不再展示
+      form.value.addType = 'agy'
+      regenerateAgyDir()
     } else if (newPlatform === 'claude' || newPlatform === 'gemini' || newPlatform === 'openai') {
       // 切换到 Claude/Gemini/OpenAI 时，使用手动输入作为默认方式
       form.value.addType = 'manual'

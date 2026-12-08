@@ -48,21 +48,37 @@ async function getDynamicOpenAIModelOptions() {
   return null
 }
 
+// 📋 获取动态 Gemini 模型选项（读模型清单服务，失败返回 null 由调用处静态兜底）
+async function getDynamicGeminiModelOptions() {
+  try {
+    const dynamicModels = await modelCatalogService.getGeminiModels()
+    if (dynamicModels && dynamicModels.length > 0) {
+      return dynamicModels.map((m) => ({ value: m.id, label: m.display_name || m.id }))
+    }
+  } catch (error) {
+    logger.warn(`⚠️ Failed to load dynamic Gemini models, using static list: ${error.message}`)
+  }
+  return null
+}
+
 // 📋 获取可用模型列表（公开接口）
 router.get('/models', async (req, res) => {
   const { service } = req.query
-  const [dynamicClaudeModels, dynamicOpenAIModels] = await Promise.all([
+  const [dynamicClaudeModels, dynamicOpenAIModels, dynamicGeminiModels] = await Promise.all([
     getDynamicClaudeModelOptions(),
-    getDynamicOpenAIModelOptions()
+    getDynamicOpenAIModelOptions(),
+    getDynamicGeminiModelOptions()
   ])
 
   if (service) {
-    // 返回指定服务的模型（claude 优先用上游动态列表）
+    // 返回指定服务的模型（claude/openai/gemini 优先用上游动态列表）
     let models
     if (service === 'claude' && dynamicClaudeModels) {
       models = dynamicClaudeModels
     } else if (service === 'openai' && dynamicOpenAIModels) {
       models = dynamicOpenAIModels
+    } else if (service === 'gemini' && dynamicGeminiModels) {
+      models = dynamicGeminiModels
     } else {
       models = modelsConfig.getModelsByService(service)
     }
@@ -74,29 +90,27 @@ router.get('/models', async (req, res) => {
 
   const claudeModels = dynamicClaudeModels || modelsConfig.CLAUDE_MODELS
   const openaiModels = dynamicOpenAIModels || modelsConfig.OPENAI_MODELS
+  const geminiModels = dynamicGeminiModels || modelsConfig.GEMINI_MODELS
 
-  // 返回所有模型（按服务分组 + 平台维度）；Claude 与 OpenAI 段优先使用上游动态列表
+  // 返回所有模型（按服务分组 + 平台维度）；Claude/OpenAI/Gemini 段优先使用上游动态列表
   res.json({
     success: true,
     data: {
       claude: claudeModels,
-      gemini: modelsConfig.GEMINI_MODELS,
+      gemini: geminiModels,
       openai: openaiModels,
       other: modelsConfig.OTHER_MODELS,
-      all: [
-        ...claudeModels,
-        ...modelsConfig.GEMINI_MODELS,
-        ...openaiModels,
-        ...modelsConfig.OTHER_MODELS
-      ],
+      all: [...claudeModels, ...geminiModels, ...openaiModels, ...modelsConfig.OTHER_MODELS],
       platforms: {
         ...modelsConfig.PLATFORM_TEST_MODELS,
         claude: claudeModels,
         openai: openaiModels,
-        'openai-responses': openaiModels
+        'openai-responses': openaiModels,
+        gemini: geminiModels
       },
       claudeSource: dynamicClaudeModels ? 'upstream' : 'fallback',
-      openaiSource: dynamicOpenAIModels ? 'upstream' : 'fallback'
+      openaiSource: dynamicOpenAIModels ? 'upstream' : 'fallback',
+      geminiSource: dynamicGeminiModels ? 'upstream' : 'fallback'
     }
   })
 })

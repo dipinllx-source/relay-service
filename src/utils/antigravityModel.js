@@ -144,7 +144,13 @@ function mapAntigravityUpstreamModel(model) {
     'claude-opus-4-5': 'claude-opus-4-5-thinking',
     'claude-opus-4-6': 'claude-opus-4-6-thinking',
     // Gemini thinking 变体回退
-    'gemini-2.5-flash-thinking': 'gemini-2.5-flash'
+    'gemini-2.5-flash-thinking': 'gemini-2.5-flash',
+    // consumer 档上游只暴露 -low/-medium/-high/-xhigh 等变体（fetchAvailableModels 证实），
+    // 裸 gemini-4-hydrogen 会 404；agy CLI 默认映射到 -high（抓包对齐）。
+    'gemini-4-hydrogen': 'gemini-4-hydrogen-high',
+    // neon / carbon 同族：上游 likewise 只有变体名，裸名 404。
+    'gemini-4-neon': 'gemini-4-neon-high',
+    'gemini-4-carbon': 'gemini-4-carbon-high'
   }
 
   return mapping[upstream] || upstream

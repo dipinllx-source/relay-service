@@ -17,6 +17,8 @@ const {
 const tokenRefreshService = require('../tokenRefreshService')
 const { createEncryptor } = require('../../utils/commonHelper')
 const antigravityClient = require('../antigravityClient')
+const agyCredentialsService = require('../agyCredentialsService')
+const { buildCodeAssistHeaders } = require('../../utils/googleUpstreamHeaders')
 
 // Gemini 账户键前缀
 const GEMINI_ACCOUNT_KEY_PREFIX = 'gemini_account:'
@@ -164,6 +166,16 @@ async function fetchAvailableModelsAntigravity(
     if (modelsDict && typeof modelsDict === 'object') {
       for (const modelId of Object.keys(modelsDict)) {
         const normalized = normalizeAntigravityModelInput(modelId)
+        // 上游真实变体名（gemini-4-hydrogen-high / gemini-4-neon-high 等）直接进清单，
+        // 不再只保留有别名映射的旧模型；-disabled 为账号不可用档，跳过。
+        if (!normalized.endsWith('-disabled')) {
+          // gemini-4 族裸名（relay 侧映射到 -high）排在变体前，方便直接选裸名测试
+          const bareFamily = normalized.match(/^(gemini-4-(?:hydrogen|neon|carbon))-high$/)
+          if (bareFamily) {
+            pushModel(bareFamily[1])
+          }
+          pushModel(normalized)
+        }
         const alias = getAntigravityModelAlias(normalized)
         if (!alias) {
           continue
@@ -192,6 +204,60 @@ async function fetchAvailableModelsAntigravity(
       }
     ]
   }
+}
+
+// 📋 模型清单（catalog gemini 段）：聚合所有启用 gemini 账号的上游可用模型。
+// 与 claude/openai 段分工一致：本函数只负责「怎么问上游」，节流/持久化/兜底由
+// modelCatalogService 负责；这里再加一层 10 分钟进程内缓存，供强制刷新时清掉。
+let geminiModelsCache = { ts: 0, models: null }
+const GEMINI_MODELS_CACHE_TTL_MS = 10 * 60 * 1000
+
+function clearModelsCache() {
+  geminiModelsCache = { ts: 0, models: null }
+}
+
+async function fetchAvailableModels() {
+  if (geminiModelsCache.models && Date.now() - geminiModelsCache.ts < GEMINI_MODELS_CACHE_TTL_MS) {
+    return geminiModelsCache.models
+  }
+  const accounts = (await getAllAccounts()).filter((a) => a && a.isActive !== false)
+  const seen = new Map()
+  for (const account of accounts) {
+    try {
+      let models = []
+      if (
+        normalizeOauthProvider(account.oauthProvider) === OAUTH_PROVIDER_ANTIGRAVITY ||
+        account.agyHome
+      ) {
+        const token = await resolveAntigravityAccessToken(account)
+        if (!token) {
+          continue
+        }
+        models = await fetchAvailableModelsAntigravity(token, account.proxy, account.refreshToken)
+      } else {
+        // gemini-cli OAuth：Code Assist 上游清单
+        const { getAvailableModels } = require('../relay/geminiRelayService')
+        models = await getAvailableModels(account.accessToken, account.proxy)
+      }
+      for (const m of models || []) {
+        if (m && m.id && !seen.has(m.id)) {
+          seen.set(m.id, m)
+        }
+      }
+    } catch (error) {
+      logger.warn(`⚠️ gemini catalog: fetch models failed for ${account.id}: ${error.message}`)
+    }
+  }
+  const models = Array.from(seen.values())
+  // gemini 自有模型排前（测试默认取列表首项），claude 变体排后；同组保持上游顺序
+  models.sort(
+    (a, b) => (a.id.startsWith('gemini') ? 0 : 1) - (b.id.startsWith('gemini') ? 0 : 1)
+  )
+  if (models.length > 0) {
+    geminiModelsCache = { ts: Date.now(), models }
+    return models
+  }
+  return geminiModelsCache.models || null
 }
 
 async function countTokensAntigravity(client, contents, model, proxyConfig = null) {
@@ -520,6 +586,9 @@ async function createAccount(accountData) {
 
     // 临时项目 ID（从 loadCodeAssist 接口自动获取）
     tempProjectId: accountData.tempProjectId || '',
+
+    // agy CLI 隔离凭据目录（HOME 样式根目录）；antigravity 账号凭据借用来源
+    agyHome: accountData.agyHome || '',
 
     // 支持的模型列表（可选）
     supportedModels: accountData.supportedModels || [], // 空数组表示支持所有模型
@@ -995,6 +1064,45 @@ function isRateLimited(account) {
   return false
 }
 
+/**
+ * 确保账户持有可用的 access token：过期（或缺失）时用 refresh token 刷新并落库。
+ * 不抛异常，统一返回结果对象，供管理端测试等场景使用。
+ * @param {string} accountId
+ * @returns {Promise<{success: boolean, accessToken?: string, refreshToken?: string, account?: Object, refreshed?: boolean, error?: string}>}
+ */
+async function ensureValidToken(accountId) {
+  try {
+    let account = await getAccount(accountId)
+    if (!account) {
+      return { success: false, error: 'Account not found' }
+    }
+
+    let refreshed = false
+    if (!account.accessToken || isTokenExpired(account)) {
+      if (!account.refreshToken) {
+        return { success: false, error: 'No refresh token available' }
+      }
+      await refreshAccountToken(accountId)
+      refreshed = true
+      account = await getAccount(accountId)
+    }
+
+    if (!account || !account.accessToken) {
+      return { success: false, error: 'No access token available after refresh' }
+    }
+
+    return {
+      success: true,
+      accessToken: account.accessToken,
+      refreshToken: account.refreshToken,
+      account,
+      refreshed
+    }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+}
+
 // 刷新账户 token
 async function refreshAccountToken(accountId) {
   let lockAcquired = false
@@ -1181,6 +1289,67 @@ async function getAccountRateLimitInfo(accountId) {
   }
 }
 
+// 🪐 Antigravity 凭据借用收口：优先用本机 agy CLI 的凭据（多目录多账号），
+// 未绑定或借用失败时回退账号自有 OAuth 凭据，保证现有路径不被破坏。
+async function resolveAntigravityAccessToken(account) {
+  if (!account) {
+    return null
+  }
+  if (normalizeOauthProvider(account.oauthProvider) !== OAUTH_PROVIDER_ANTIGRAVITY) {
+    return account.accessToken || null
+  }
+  try {
+    const borrowed = await agyCredentialsService.getAccessToken(account, { proxy: account.proxy })
+    if (borrowed) {
+      return borrowed
+    }
+  } catch (error) {
+    logger.warn(`⚠️ agy credential borrow failed for ${account.id}: ${error.message}`)
+  }
+  return account.accessToken || null
+}
+
+// Antigravity 的 client 收口：绑定到 agy 根目录时返回一个只读 shim，
+// 其 getAccessToken() 每次重新借用/CLI 刷新（避免 OAuth client 用 relay 的 client_id
+// 去刷新 agy 的 refresh_token 而 invalid_grant）；否则走原有 getOauthClient。
+async function getAntigravityOauthClient(account, proxyConfig = null) {
+  if (account && normalizeOauthProvider(account.oauthProvider) === OAUTH_PROVIDER_ANTIGRAVITY) {
+    const root = agyCredentialsService.findRootForAccount(account)
+    if (root) {
+      return {
+        __agyBorrowed: true,
+        getAccessToken: async () => {
+          const token =
+            (await agyCredentialsService.getAccessTokenForRoot(root, { proxy: proxyConfig })) ||
+            account.accessToken
+          return { token }
+        }
+      }
+    }
+  }
+  return getOauthClient(
+    account.accessToken,
+    account.refreshToken,
+    proxyConfig,
+    account.oauthProvider
+  )
+}
+
+// 对外请求路径统一的 client 入口：antigravity（含 agy 绑定）走 shim / 原有 antigravity 逻辑，
+// 其余 provider 走调用方传入的（可能已刷新的）token。避免 agy 绑定账号因 relay 库无
+// refresh token 而在 getAccessToken() 抛 "No refresh token or refresh handler callback is set."。
+async function getOauthClientForAccount(account, proxyConfig = null, accessToken = null, refreshToken = null) {
+  if (account && normalizeOauthProvider(account.oauthProvider) === OAUTH_PROVIDER_ANTIGRAVITY) {
+    return getAntigravityOauthClient(account, proxyConfig)
+  }
+  return getOauthClient(
+    accessToken || account.accessToken,
+    refreshToken || account.refreshToken,
+    proxyConfig,
+    account.oauthProvider
+  )
+}
+
 // 获取配置的OAuth客户端 - 参考GeminiCliSimulator的getOauthClient方法（支持代理）
 async function getOauthClient(accessToken, refreshToken, proxyConfig = null, oauthProvider = null) {
   const normalizedProvider = normalizeOauthProvider(oauthProvider)
@@ -1235,10 +1404,7 @@ async function forwardToCodeAssist(client, apiMethod, requestBody, proxyConfig =
   const axiosConfig = {
     url: `${CODE_ASSIST_ENDPOINT}/${CODE_ASSIST_API_VERSION}:${apiMethod}`,
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
+    headers: buildCodeAssistHeaders(token),
     data: requestBody,
     timeout: 30000
   }
@@ -1342,10 +1508,7 @@ async function loadCodeAssist(client, projectId = null, proxyConfig = null) {
   const axiosConfig = {
     url: `${CODE_ASSIST_ENDPOINT}/${CODE_ASSIST_API_VERSION}:loadCodeAssist`,
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
+    headers: buildCodeAssistHeaders(token),
     data: request,
     timeout: 30000
   }
@@ -1417,10 +1580,7 @@ async function onboardUser(client, tierId, projectId, clientMetadata, proxyConfi
   const baseAxiosConfig = {
     url: `${CODE_ASSIST_ENDPOINT}/${CODE_ASSIST_API_VERSION}:onboardUser`,
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
+    headers: buildCodeAssistHeaders(token),
     data: onboardReq,
     timeout: 30000
   }
@@ -1550,10 +1710,7 @@ async function countTokens(client, contents, model = 'gemini-2.0-flash-exp', pro
   const axiosConfig = {
     url: `${CODE_ASSIST_ENDPOINT}/${CODE_ASSIST_API_VERSION}:countTokens`,
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
+    headers: buildCodeAssistHeaders(token),
     data: request,
     timeout: 30000
   }
@@ -1627,10 +1784,7 @@ async function generateContent(
   const axiosConfig = {
     url: `${CODE_ASSIST_ENDPOINT}/${CODE_ASSIST_API_VERSION}:generateContent`,
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
+    headers: buildCodeAssistHeaders(token),
     data: request,
     timeout: 600000 // 生成内容可能需要更长时间
   }
@@ -1741,10 +1895,7 @@ async function generateContentStream(
     params: {
       alt: 'sse'
     },
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
+    headers: buildCodeAssistHeaders(token),
     data: request,
     responseType: 'stream',
     timeout: 0 // 流式请求不设置超时限制，由 keepAlive 和 AbortSignal 控制
@@ -1899,11 +2050,15 @@ module.exports = {
   getAllAccounts,
   selectAvailableAccount,
   refreshAccountToken,
+  ensureValidToken,
   markAccountUsed,
   setAccountRateLimited,
   getAccountRateLimitInfo,
   isTokenExpired,
   getOauthClient,
+  getOauthClientForAccount,
+  resolveAntigravityAccessToken,
+  getAntigravityOauthClient,
   forwardToCodeAssist, // 通用转发函数
   loadCodeAssist,
   getOnboardTier,
@@ -1919,6 +2074,8 @@ module.exports = {
   generateContentAntigravity,
   generateContentStreamAntigravity,
   fetchAvailableModelsAntigravity,
+  fetchAvailableModels,
+  clearModelsCache,
   updateTempProjectId,
   resetAccountStatus
 }

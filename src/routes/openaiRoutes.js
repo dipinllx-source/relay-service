@@ -22,6 +22,7 @@ const openaiImages = require('../utils/openaiImages')
 const { extractImageGenUsageHeaders } = require('../utils/imageGenUsage')
 const { extractCodexUsageHeaders } = require('../utils/codexUsageHeaders')
 const codexTurnState = require('../utils/codexTurnState')
+const { installNonStreamSseAggregator } = require('../utils/sseResponseAggregator')
 const CostCalculator = require('../utils/costCalculator')
 const {
   createRequestDetailMeta,
@@ -277,7 +278,10 @@ const handleResponses = async (req, res) => {
       req.body.model = 'gpt-5' // 同时更新请求体中的模型
     }
 
-    const isStream = req.body?.stream !== false // 默认为流式（兼容现有行为）
+    let isStream = req.body?.stream !== false // 默认为流式（兼容现有行为）
+    // 非 Codex 客户端要非流式时置 true：上游强制流式，下游由聚合器按 JSON 返回。
+    // 此时下游不能收到 SSE 头 / 提前 flush，否则聚合器最后 res.json 会抛 ERR_HTTP_HEADERS_SENT。
+    let aggregateToJson = false
 
     // 判断是否为 Codex 官方客户端的请求（User-Agent 前缀或 originator 头）
     // 支持: codex_cli_rs, codex_exec (非交互式/脚本模式), codex_vscode,
@@ -336,6 +340,19 @@ const handleResponses = async (req, res) => {
         ? ` (${codexClient.clientType} via ${codexClient.source})`
         : ' (unified endpoint)'
       logger.info(`✅ Codex CLI request detected${clientLabel}, forwarding as-is`)
+    }
+
+    // Codex 内部端点强制流式：stream:false 会被上游 400 {"detail":"Stream must be set to true"}。
+    // 非 Codex 客户端要非流式时，上游强制 stream:true，再由聚合器把 SSE 还原成单个 JSON 响应
+    // （unified chat 入口的 res.json 拦截器会进一步转成 chat completion 形状）。
+    if (!isCodexCLI && req.body?.stream === false) {
+      logger.info(
+        '📝 Non-Codex client requested stream=false; forcing upstream stream=true and aggregating SSE back to JSON'
+      )
+      req.body.stream = true
+      isStream = true
+      aggregateToJson = true
+      installNonStreamSseAggregator(res)
     }
 
     // 使用调度器选择账户
@@ -514,7 +531,7 @@ const handleResponses = async (req, res) => {
         }
       }
 
-      if (isStream) {
+      if (isStream && !aggregateToJson) {
         // 流式响应也需要设置正确的状态码
         res.status(429)
         res.setHeader('Content-Type', 'text/event-stream')
@@ -620,8 +637,8 @@ const handleResponses = async (req, res) => {
 
     res.status(upstream.status)
 
-    if (isStream) {
-      // 流式响应头
+    if (isStream && !aggregateToJson) {
+      // 流式响应头（聚合模式下游是 JSON，不下发 SSE 头）
       res.setHeader('Content-Type', 'text/event-stream')
       res.setHeader('Cache-Control', 'no-cache')
       res.setHeader('Connection', 'keep-alive')
@@ -651,7 +668,7 @@ const handleResponses = async (req, res) => {
       )
     }
 
-    if (isStream) {
+    if (isStream && !aggregateToJson) {
       // 立即刷新响应头，开始 SSE
       if (typeof res.flushHeaders === 'function') {
         res.flushHeaders()

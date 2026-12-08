@@ -9,8 +9,22 @@ const { authenticateAdmin } = require('../../middleware/auth')
 const logger = require('../../utils/logger')
 const webhookNotifier = require('../../utils/webhookNotifier')
 const { formatAccountExpiry, mapExpiryField, pruneDanglingGroupRefs } = require('./utils')
+const {
+  SUBSCRIPTION_USAGE_SNAPSHOT_FIELD,
+  parseSubscriptionUsageSnapshot
+} = require('../../utils/geminiSubscriptionUsage')
 
 const router = express.Router()
+
+// 列表直接带上持久化的订阅用量快照（geminiUsage），前端首屏即可画用量条，
+// 不必等 /usage 打上游；原始 JSON 字段不下发。
+function attachSubscriptionUsageSnapshot(account) {
+  if (!account) {
+    return account
+  }
+  const { [SUBSCRIPTION_USAGE_SNAPSHOT_FIELD]: rawSnapshot, ...rest } = account
+  return { ...rest, geminiUsage: parseSubscriptionUsageSnapshot(rawSnapshot, account.id) }
+}
 
 // 🤖 Gemini OAuth 账户管理
 function getDefaultRedirectUri(oauthProvider) {
@@ -153,6 +167,37 @@ router.post('/exchange-code', authenticateAdmin, async (req, res) => {
   }
 })
 
+// 获取 Antigravity 账户的订阅用量窗口（5h / 周限），供账号列表展示
+router.get('/usage', authenticateAdmin, async (req, res) => {
+  try {
+    const accounts = await geminiAccountService.getAllAccounts()
+    const usageMap = {}
+
+    await Promise.all(
+      accounts.map(async (account) => {
+        try {
+          // getAllAccounts 的 token 是脱敏的，取一次完整记录用于借用 agy 凭据 / 刷新 token
+          const fullAccount = (await geminiAccountService.getAccount(account.id)) || account
+          const usage = await geminiAccountService.fetchSubscriptionUsage(fullAccount)
+          if (usage) {
+            usageMap[account.id] = usage
+          }
+        } catch (error) {
+          logger.debug(
+            `Failed to fetch Gemini subscription usage for ${account.id}:`,
+            error.message
+          )
+        }
+      })
+    )
+
+    return res.json({ success: true, data: usageMap })
+  } catch (error) {
+    logger.error('❌ Failed to fetch Gemini accounts usage:', error)
+    return res.status(500).json({ error: 'Failed to fetch usage data', message: error.message })
+  }
+})
+
 // 获取所有 Gemini 账户
 router.get('/', authenticateAdmin, async (req, res) => {
   try {
@@ -238,7 +283,10 @@ router.get('/', authenticateAdmin, async (req, res) => {
       })
     )
 
-    return res.json({ success: true, data: accountsWithStats })
+    return res.json({
+      success: true,
+      data: accountsWithStats.map(attachSubscriptionUsageSnapshot)
+    })
   } catch (error) {
     logger.error('❌ Failed to get Gemini accounts:', error)
     return res.status(500).json({ error: 'Failed to get accounts', message: error.message })

@@ -19,6 +19,13 @@ const { createEncryptor } = require('../../utils/commonHelper')
 const antigravityClient = require('../antigravityClient')
 const agyCredentialsService = require('../agyCredentialsService')
 const { buildCodeAssistHeaders } = require('../../utils/googleUpstreamHeaders')
+const {
+  parseAntigravitySubscriptionUsage,
+  SUBSCRIPTION_USAGE_SNAPSHOT_FIELD,
+  serializeSubscriptionUsageSnapshot,
+  parseSubscriptionUsageSnapshot,
+  getSubscriptionUsageSnapshotAgeMs
+} = require('../../utils/geminiSubscriptionUsage')
 
 // Gemini 账户键前缀
 const GEMINI_ACCOUNT_KEY_PREFIX = 'gemini_account:'
@@ -258,6 +265,127 @@ async function fetchAvailableModels() {
     return models
   }
   return geminiModelsCache.models || null
+}
+
+// 📊 订阅用量窗口（Antigravity）：上游 v1internal:retrieveUserQuotaSummary 的 groups[].buckets[]
+// （5h / 周限），与 Claude OAuth 的 5h / 7d 用量条同构，供账号列表展示；
+// 5 分钟缓存（进程内 + Redis 持久化快照，重启后仍可用）+ 失败时回退旧快照。
+const SUBSCRIPTION_USAGE_CACHE_TTL_MS = 5 * 60 * 1000
+const subscriptionUsageCache = new Map()
+
+function isAntigravityAccount(account) {
+  return (
+    normalizeOauthProvider(account?.oauthProvider) === OAUTH_PROVIDER_ANTIGRAVITY ||
+    !!account?.agyHome
+  )
+}
+
+// 同一账户的并发拉取（多个标签页 / 快速刷新）只打一次上游
+const subscriptionUsageInflight = new Map()
+
+// 把成功拉到的快照写回账户 hash：只写这一个字段，不经 updateAccount，避免触发其他副作用
+async function persistSubscriptionUsageSnapshot(accountId, usage) {
+  const serialized = serializeSubscriptionUsageSnapshot(usage)
+  if (!serialized) {
+    return
+  }
+  try {
+    const client = redisClient.getClientSafe()
+    const key = `${GEMINI_ACCOUNT_KEY_PREFIX}${accountId}`
+    // 账户已被删除时不回写，避免留下只有快照字段的残缺 hash
+    if (!(await client.exists(key))) {
+      return
+    }
+    await client.hset(key, SUBSCRIPTION_USAGE_SNAPSHOT_FIELD, serialized)
+  } catch (error) {
+    logger.debug(
+      `Failed to persist Gemini subscription usage snapshot for ${accountId}: ${error.message}`
+    )
+  }
+}
+
+async function fetchSubscriptionUsage(account, { force = false } = {}) {
+  if (!account || !isAntigravityAccount(account)) {
+    return null
+  }
+
+  // 进程内缓存优先；进程重启后回退到 Redis 中持久化的快照（getAccount 返回的原始字段）
+  let cached = subscriptionUsageCache.get(account.id)
+  if (!cached) {
+    const stored = parseSubscriptionUsageSnapshot(
+      account[SUBSCRIPTION_USAGE_SNAPSHOT_FIELD],
+      account.id
+    )
+    if (stored) {
+      cached = { ts: Date.now() - getSubscriptionUsageSnapshotAgeMs(stored), data: stored }
+      subscriptionUsageCache.set(account.id, cached)
+    }
+  }
+  if (!force && cached && Date.now() - cached.ts < SUBSCRIPTION_USAGE_CACHE_TTL_MS) {
+    return cached.data
+  }
+
+  const inflight = subscriptionUsageInflight.get(account.id)
+  if (inflight) {
+    return inflight
+  }
+
+  const task = (async () => {
+    try {
+      const accessToken = await resolveAntigravityAccessToken(account)
+      if (!accessToken) {
+        throw new Error('Antigravity 账户缺少 accessToken')
+      }
+
+      const fetchOnce = (token) =>
+        antigravityClient.retrieveUserQuotaSummary({
+          accessToken: token,
+          proxyConfig: account.proxy
+        })
+
+      let data
+      try {
+        data = await fetchOnce(accessToken)
+      } catch (error) {
+        const status = error?.response?.status
+        if ((status === 401 || status === 403) && account.refreshToken) {
+          const refreshed = await refreshAccessToken(
+            account.refreshToken,
+            account.proxy,
+            OAUTH_PROVIDER_ANTIGRAVITY
+          )
+          const nextToken = String(refreshed?.access_token || '').trim()
+          if (!nextToken) {
+            throw error
+          }
+          data = await fetchOnce(nextToken)
+        } else {
+          throw error
+        }
+      }
+
+      const result = {
+        accountId: account.id,
+        windows: parseAntigravitySubscriptionUsage(data),
+        updatedAt: new Date().toISOString()
+      }
+      subscriptionUsageCache.set(account.id, { ts: Date.now(), data: result })
+      await persistSubscriptionUsageSnapshot(account.id, result)
+      return result
+    } catch (error) {
+      logger.warn(
+        `⚠️ Failed to fetch Gemini subscription usage for ${account.id}: ${error.message}`
+      )
+      return cached?.data || null
+    }
+  })()
+
+  subscriptionUsageInflight.set(account.id, task)
+  try {
+    return await task
+  } finally {
+    subscriptionUsageInflight.delete(account.id)
+  }
 }
 
 async function countTokensAntigravity(client, contents, model, proxyConfig = null) {
@@ -2075,6 +2203,7 @@ module.exports = {
   generateContentStreamAntigravity,
   fetchAvailableModelsAntigravity,
   fetchAvailableModels,
+  fetchSubscriptionUsage,
   clearModelsCache,
   updateTempProjectId,
   resetAccountStatus

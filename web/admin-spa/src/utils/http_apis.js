@@ -292,6 +292,8 @@ export const updateAccountByEndpointApi = (endpoint, data) =>
 // 账户使用统计
 export const getClaudeAccountsUsageApi = () =>
   request({ url: '/admin/claude-accounts/usage', method: 'GET' })
+export const getGeminiAccountsUsageApi = () =>
+  request({ url: '/admin/gemini-accounts/usage', method: 'GET' })
 export const getAccountsBindingCountsApi = () =>
   request({ url: '/admin/accounts/binding-counts', method: 'GET' })
 export const getAccountUsageHistoryApi = (id, platform, days = 30) =>

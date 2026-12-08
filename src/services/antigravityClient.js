@@ -801,6 +801,60 @@ async function fetchAvailableModels({ accessToken, proxyConfig = null, timeoutMs
   throw lastError || new Error('Antigravity fetchAvailableModels failed')
 }
 
+// 订阅用量窗口（5h / 周限）：agy CLI 用它展示配额进度。
+// 响应形状：{ description, groups: [{ displayName, description, buckets: [
+//   { bucketId, displayName, window: '5h' | 'weekly', resetTime, remainingFraction, description } ] }] }
+async function retrieveUserQuotaSummary({ accessToken, proxyConfig = null, timeoutMs = 20000 }) {
+  const proxyAgent = ProxyHelper.createProxyAgent(proxyConfig)
+  const profile = await fetchCompanionProfile(accessToken, proxyConfig)
+  const { headers: transportHeaders, endpoints } = resolveAntigravityTransport(
+    accessToken,
+    profile,
+    proxyConfig
+  )
+
+  let lastError = null
+  for (let index = 0; index < endpoints.length; index += 1) {
+    const baseUrl = endpoints[index]
+    const url = `${baseUrl}/v1internal:retrieveUserQuotaSummary`
+
+    const axiosConfig = {
+      url,
+      method: 'POST',
+      headers: transportHeaders,
+      data: profile && profile.project ? { project: profile.project } : {},
+      timeout: timeoutMs
+    }
+
+    if (proxyAgent) {
+      axiosConfig.httpsAgent = proxyAgent
+      axiosConfig.proxy = false
+      if (index === 0) {
+        logger.info(
+          `🌐 Using proxy for Antigravity retrieveUserQuotaSummary: ${ProxyHelper.getProxyDescription(proxyConfig)}`
+        )
+      }
+    } else {
+      axiosConfig.httpsAgent = keepAliveAgent
+    }
+
+    try {
+      const response = await axios(axiosConfig)
+      return response.data
+    } catch (error) {
+      lastError = error
+      const status = error?.response?.status
+      const hasNext = index + 1 < endpoints.length
+      if (hasNext && (status === 429 || status === 404)) {
+        continue
+      }
+      throw error
+    }
+  }
+
+  throw lastError || new Error('Antigravity retrieveUserQuotaSummary failed')
+}
+
 async function countTokens({
   accessToken,
   proxyConfig = null,
@@ -875,5 +929,6 @@ module.exports = {
   parseAntigravitySseChunks,
   request,
   fetchAvailableModels,
+  retrieveUserQuotaSummary,
   countTokens
 }

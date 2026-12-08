@@ -471,19 +471,6 @@
                             </span>
                           </div>
                           <div
-                            v-if="account.oauthProvider === 'antigravity' && account.agyHome"
-                            class="flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 dark:border-purple-700 dark:bg-purple-900/30"
-                            :title="account.agyHome"
-                          >
-                            <i
-                              class="fas fa-folder-open text-xs text-purple-600 dark:text-purple-400"
-                            />
-                            <span
-                              class="max-w-[180px] truncate font-mono text-xs text-purple-700 dark:text-purple-300"
-                              >{{ account.agyHome }}</span
-                            >
-                          </div>
-                          <div
                             v-else-if="account.platform === 'claude-console'"
                             class="flex items-center gap-1.5 rounded-lg border border-purple-200 bg-gradient-to-r from-purple-100 to-pink-100 px-2.5 py-1"
                           >
@@ -608,6 +595,24 @@
                             <i class="fas fa-question text-xs text-gray-700" />
                             <span class="text-xs font-semibold text-gray-800">未知</span>
                           </div>
+                        </div>
+                      </div>
+                      <!-- Antigravity 账号目录：单独一行完整展示（原与平台徽章同行并截断为 180px） -->
+                      <div
+                        v-if="account.oauthProvider === 'antigravity' && account.agyHome"
+                        class="mt-1 flex"
+                      >
+                        <div
+                          class="flex min-w-0 items-start gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 dark:border-purple-700 dark:bg-purple-900/30"
+                          :title="account.agyHome"
+                        >
+                          <i
+                            class="fas fa-folder-open mt-0.5 text-xs text-purple-600 dark:text-purple-400"
+                          />
+                          <span
+                            class="break-all font-mono text-xs text-purple-700 dark:text-purple-300"
+                            >{{ account.agyHome }}</span
+                          >
                         </div>
                       </div>
                       <!-- 状态异常详情（原状态列的异常徽章；正常态由名称前圆点表达，此处不渲染） -->
@@ -840,7 +845,7 @@
                   </div>
                   <div v-else class="text-xs text-gray-400">暂无数据</div>
                 </td>
-                <td class="whitespace-nowrap px-3 py-4">
+                <td class="session-window-cell whitespace-nowrap px-3 py-4">
                   <div v-if="account.platform === 'claude'" class="space-y-2">
                     <!-- OAuth 账户：显示三窗口 OAuth usage -->
                     <div v-if="isClaudeOAuth(account) && account.claudeUsage" class="space-y-2">
@@ -1175,6 +1180,58 @@
                       <span class="text-xs">N/A</span>
                     </div>
                     <ImageGenUsage :usage="account.imageGenUsage" />
+                  </div>
+                  <div v-else-if="account.platform === 'gemini'" class="space-y-2">
+                    <div v-if="hasAnyGeminiWindowData(account.geminiUsage)" class="space-y-2">
+                      <div
+                        v-for="win in account.geminiUsage.windows"
+                        :key="win.bucketId || win.window || win.label"
+                        class="rounded-lg bg-gray-50 p-2 dark:bg-gray-700/70"
+                      >
+                        <div class="flex items-center gap-2">
+                          <span
+                            class="inline-flex min-w-[32px] justify-center rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300"
+                          >
+                            {{ getGeminiWindowLabel(win) }}
+                          </span>
+                          <div class="flex-1">
+                            <div class="flex items-center gap-2">
+                              <div class="h-2 flex-1 rounded-full bg-gray-200 dark:bg-gray-600">
+                                <div
+                                  :class="[
+                                    'h-2 rounded-full transition-all duration-300',
+                                    getGeminiUsageBarClass(win)
+                                  ]"
+                                  :style="{ width: getGeminiUsageWidth(win) }"
+                                />
+                              </div>
+                              <span
+                                class="w-12 text-right text-xs font-semibold text-gray-800 dark:text-gray-100"
+                              >
+                                {{ getGeminiUsagePercent(win) }}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div
+                          class="mt-1 flex items-center justify-between gap-3 text-[11px] text-gray-500 dark:text-gray-400"
+                        >
+                          <span class="flex-shrink-0"
+                            >重置剩余 {{ formatGeminiRemaining(win) }}</span
+                          >
+                          <span
+                            v-if="win.group"
+                            class="min-w-0 truncate text-gray-400 dark:text-gray-500"
+                            :title="win.groupDescription || win.group"
+                          >
+                            {{ win.group }}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div v-else class="text-sm text-gray-400">
+                      <span class="text-xs">{{ geminiUsageLoading ? '加载中…' : 'N/A' }}</span>
+                    </div>
                   </div>
                   <div v-else class="text-sm text-gray-400">
                     <span class="text-xs">N/A</span>
@@ -1733,6 +1790,54 @@
               </div>
               <ImageGenUsage :usage="account.imageGenUsage" />
             </div>
+            <div v-else-if="account.platform === 'gemini'" class="space-y-2">
+              <div v-if="hasAnyGeminiWindowData(account.geminiUsage)" class="space-y-2">
+                <div
+                  v-for="win in account.geminiUsage.windows"
+                  :key="win.bucketId || win.window || win.label"
+                  class="rounded-lg bg-gray-50 p-2 dark:bg-gray-700/70"
+                >
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="inline-flex min-w-[32px] justify-center rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300"
+                    >
+                      {{ getGeminiWindowLabel(win) }}
+                    </span>
+                    <div class="flex-1">
+                      <div class="flex items-center gap-2">
+                        <div class="h-2 flex-1 rounded-full bg-gray-200 dark:bg-gray-600">
+                          <div
+                            :class="[
+                              'h-2 rounded-full transition-all duration-300',
+                              getGeminiUsageBarClass(win)
+                            ]"
+                            :style="{ width: getGeminiUsageWidth(win) }"
+                          />
+                        </div>
+                        <span
+                          class="w-12 text-right text-xs font-semibold text-gray-800 dark:text-gray-100"
+                        >
+                          {{ getGeminiUsagePercent(win) }}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+                    重置剩余 {{ formatGeminiRemaining(win) }}
+                  </div>
+                  <div
+                    v-if="win.group"
+                    class="mt-0.5 truncate text-[11px] text-gray-400 dark:text-gray-500"
+                    :title="win.groupDescription || win.group"
+                  >
+                    {{ win.group }}
+                  </div>
+                </div>
+              </div>
+              <div v-else class="text-xs text-gray-400">
+                {{ geminiUsageLoading ? '加载中…' : '暂无统计' }}
+              </div>
+            </div>
 
             <!-- 最后使用时间 -->
             <div class="flex items-center justify-between text-xs">
@@ -2249,6 +2354,8 @@ const handleCancel = () => {
 // 数据状态
 const accounts = ref([])
 const accountsLoading = ref(false)
+// Gemini 订阅用量刷新请求进行中（用于把 N/A 占位显示为「加载中…」）
+const geminiUsageLoading = ref(false)
 const refreshingBalances = ref(false)
 const tempUnavailableNowTs = ref(Date.now())
 const accountsSortBy = ref('name')
@@ -3310,6 +3417,20 @@ const loadAccounts = async (forceReload = false) => {
 
     const platformsToFetch = getPlatformsForFilter(platformFilter.value)
 
+    // Gemini 订阅用量与账户列表并行请求，不再等列表渲染完才发起
+    const geminiUsagePromise = platformsToFetch.includes('gemini')
+      ? httpApis.getGeminiAccountsUsageApi().catch((err) => {
+          console.debug('Gemini usage loading failed:', err)
+          return null
+        })
+      : null
+    // 重新加载前已拿到的用量快照：刷新列表时用量条不再先变成 N/A 再出现
+    const previousGeminiUsage = new Map(
+      accounts.value
+        .filter((acc) => acc.platform === 'gemini' && acc.geminiUsage)
+        .map((acc) => [acc.id, acc.geminiUsage])
+    )
+
     // 使用缓存机制加载绑定计数和分组数据（不再加载完整的 API Keys 数据）
     await Promise.all([loadBindingCounts(forceReload), loadAccountGroups(forceReload)])
 
@@ -3383,7 +3504,13 @@ const loadAccounts = async (forceReload = false) => {
         case 'gemini': {
           const items = list.map((acc) => {
             const boundApiKeysCount = counts.geminiAccountId?.[acc.id] || 0
-            return { ...acc, platform: 'gemini', boundApiKeysCount }
+            return {
+              ...acc,
+              platform: 'gemini',
+              boundApiKeysCount,
+              // 列表接口已带持久化快照；与本页已有的快照取较新者
+              geminiUsage: pickNewerGeminiUsage(acc.geminiUsage, previousGeminiUsage.get(acc.id))
+            }
           })
           allAccounts.push(...items)
           break
@@ -3513,6 +3640,18 @@ const loadAccounts = async (forceReload = false) => {
       })
     }
 
+    // 合并并行请求回来的 Gemini 订阅用量（列表已带快照，这里只负责刷新为最新值）
+    if (geminiUsagePromise && filteredAccounts.some((acc) => acc.platform === 'gemini')) {
+      geminiUsageLoading.value = true
+      loadGeminiUsage(geminiUsagePromise)
+        .catch((err) => {
+          console.debug('Gemini usage loading failed:', err)
+        })
+        .finally(() => {
+          geminiUsageLoading.value = false
+        })
+    }
+
     // 异步加载余额缓存（按平台批量）
     loadBalanceCacheForAccounts().catch((err) => {
       console.debug('Balance cache loading failed:', err)
@@ -3536,6 +3675,33 @@ const loadClaudeUsage = async () => {
       return account
     })
   }
+}
+
+// 异步加载 Gemini（Antigravity）账户的订阅用量窗口（5h / 周限）
+// usagePromise：loadAccounts 中与列表并行发出的请求；不传则现发一次
+const loadGeminiUsage = async (usagePromise = null) => {
+  const response = await (usagePromise || httpApis.getGeminiAccountsUsageApi())
+  if (response?.success && response.data) {
+    const usageMap = response.data
+    accounts.value = accounts.value.map((account) => {
+      if (account.platform === 'gemini' && usageMap[account.id]) {
+        return {
+          ...account,
+          geminiUsage: pickNewerGeminiUsage(usageMap[account.id], account.geminiUsage)
+        }
+      }
+      return account
+    })
+  }
+}
+
+// 两份 Gemini 用量快照取 updatedAt 较新的一份（缺时间戳视为更旧）
+const pickNewerGeminiUsage = (a, b) => {
+  if (!a) return b || null
+  if (!b) return a
+  const ta = Date.parse(a.updatedAt || '') || 0
+  const tb = Date.parse(b.updatedAt || '') || 0
+  return tb > ta ? b : a
 }
 
 // 记录上一次的排序字段，用于判断下拉选择是否是同一字段被再次选择
@@ -5033,6 +5199,99 @@ const formatCodexRemaining = (usageItem) => {
   return `${secs}秒`
 }
 
+// ====== Gemini（Antigravity）订阅用量窗口 ======
+
+// 窗口是否有有效数据（remainingFraction 由后端解析上游 buckets 得到）
+const hasGeminiWindowData = (win) =>
+  !!win && typeof win.remainingFraction === 'number' && Number.isFinite(win.remainingFraction)
+
+const hasAnyGeminiWindowData = (geminiUsage) =>
+  Array.isArray(geminiUsage?.windows) && geminiUsage.windows.some(hasGeminiWindowData)
+
+// 窗口标签：优先后端归一化的 label（5h / 周限 / 日限），否则回退上游 window 字段
+const getGeminiWindowLabel = (win) => win?.label || win?.window || '限额'
+
+// 已用百分比（0-100）
+const normalizeGeminiUsedPercent = (win) => {
+  if (!hasGeminiWindowData(win)) {
+    return null
+  }
+  const used = Number(win.usedPercent)
+  if (Number.isFinite(used)) {
+    return Math.max(0, Math.min(100, used))
+  }
+  return Math.max(0, Math.min(100, (1 - win.remainingFraction) * 100))
+}
+
+// 百分比显示
+const getGeminiUsagePercent = (win) => {
+  const percent = normalizeGeminiUsedPercent(win)
+  if (percent === null) {
+    return '--'
+  }
+  return `${percent.toFixed(1)}%`
+}
+
+// 进度条宽度
+const getGeminiUsageWidth = (win) => {
+  const percent = normalizeGeminiUsedPercent(win)
+  if (percent === null) {
+    return '0%'
+  }
+  return `${percent}%`
+}
+
+// Gemini 限额进度条颜色
+const getGeminiUsageBarClass = (win) => {
+  const percent = normalizeGeminiUsedPercent(win)
+  if (percent === null) {
+    return 'bg-gradient-to-r from-gray-300 to-gray-400'
+  }
+  if (percent >= 90) {
+    return 'bg-gradient-to-r from-red-500 to-red-600'
+  }
+  if (percent >= 75) {
+    return 'bg-gradient-to-r from-yellow-500 to-orange-500'
+  }
+  return 'bg-gradient-to-r from-emerald-500 to-teal-500'
+}
+
+// 格式化重置剩余时间（后端 resetTime 为 ISO 时间戳）
+const formatGeminiRemaining = (win) => {
+  const resetTime = win?.resetTime
+  if (!resetTime) {
+    return '--'
+  }
+
+  const resetAtMs = Date.parse(resetTime)
+  if (Number.isNaN(resetAtMs)) {
+    return '--'
+  }
+
+  const seconds = Math.max(0, Math.floor((resetAtMs - Date.now()) / 1000))
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const secs = seconds % 60
+
+  if (days > 0) {
+    if (hours > 0) {
+      return `${days}天${hours}小时`
+    }
+    return `${days}天`
+  }
+  if (hours > 0) {
+    if (minutes > 0) {
+      return `${hours}小时${minutes}分钟`
+    }
+    return `${hours}小时`
+  }
+  if (minutes > 0) {
+    return `${minutes}分钟`
+  }
+  return `${secs}秒`
+}
+
 // 格式化费用显示
 const formatCost = (cost) => {
   if (!cost || cost === 0) return '0.0000'
@@ -5495,5 +5754,32 @@ onUnmounted(() => {
 
 .dark .table-container tbody .operations-column {
   box-shadow: -8px 0 12px -8px rgba(30, 41, 59, 0.45);
+}
+
+/* 会话窗口列：收紧单元格内边距、卡片间距与行高。
+   仅作用于桌面表格的这一列；ImageGenUsage 为子组件，需 :deep 才能命中其内部节点。 */
+.table-container .session-window-cell {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.table-container .session-window-cell :deep(.space-y-2 > * + *) {
+  margin-top: 4px;
+}
+
+.table-container .session-window-cell :deep(.space-y-3 > * + *) {
+  margin-top: 6px;
+}
+
+.table-container .session-window-cell :deep(.rounded-lg.p-2) {
+  padding: 4px 8px;
+}
+
+.table-container .session-window-cell :deep(.rounded-lg .mt-1) {
+  margin-top: 2px;
+}
+
+.table-container .session-window-cell :deep(.rounded-lg .text-\[11px\]) {
+  line-height: 14px;
 }
 </style>

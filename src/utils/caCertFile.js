@@ -1,14 +1,15 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
-const config = require('../../config/config')
+const { resolveHttpsSettings } = require('./httpsSettings')
 const logger = require('./logger')
 
 // ca.crt 是公钥证书，TLS 握手本身就会把它送给任何客户端，因此免认证分发不增加泄露面。
 // 路径硬编码为 certDir + 'ca.crt'（不接收任何参数），并校验内容必须是 PEM，
 // 防止 path traversal 与误吐任意文件。管理端与公开端共用这一份检查。
 function readCaPem() {
-  if (!config.https.enabled) {
+  const httpsSettings = resolveHttpsSettings()
+  if (!httpsSettings.enabled) {
     return {
       status: 404,
       error: 'HTTPS not enabled',
@@ -16,7 +17,7 @@ function readCaPem() {
     }
   }
 
-  const caCertPath = path.join(config.https.certDir, 'ca.crt')
+  const caCertPath = path.join(httpsSettings.certDir, 'ca.crt')
   if (!fs.existsSync(caCertPath)) {
     return {
       status: 404,

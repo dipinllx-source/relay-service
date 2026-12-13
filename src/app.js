@@ -16,6 +16,11 @@ const pricingService = require('./services/pricingService')
 const cacheMonitor = require('./utils/cacheMonitor')
 const { getSafeMessage } = require('./utils/errorSanitizer')
 const certificateManager = require('./utils/certificateManager')
+const { resolveHttpsSettings } = require('./utils/httpsSettings')
+
+// HTTPS 生效配置直接来自 env（默认开启+双协议），不读 gitignored 的 config.js，
+// 保证升级 / 新装不因陈旧 config 副本而丢失 HTTPS 开关。
+const httpsSettings = resolveHttpsSettings()
 
 // Import routes
 const apiRoutes = require('./routes/api')
@@ -214,7 +219,7 @@ class Application {
         helmet({
           contentSecurityPolicy: false, // 允许内联样式和脚本
           crossOriginEmbedderPolicy: false,
-          hsts: config.https.enabled && config.https.hstsEnabled ? undefined : false
+          hsts: httpsSettings.enabled && httpsSettings.hstsEnabled ? undefined : false
         })
       )
 
@@ -674,7 +679,7 @@ class Application {
         logger.info(`📊 Metrics: ${base}/metrics`)
         if (listener.scheme === 'https' || listener.scheme === 'dual') {
           logger.info(
-            `🔒 HTTPS enabled (minVersion: ${config.https.minTlsVersion}); download CA: ${base}/admin/https/ca (admin login required)`
+            `🔒 HTTPS enabled (minVersion: ${httpsSettings.minTlsVersion}); download CA: ${base}/admin/https/ca (admin login required)`
           )
         }
         if (listener.scheme === 'dual') {
@@ -703,18 +708,23 @@ class Application {
 
   // 🔐 HTTPS 启动前置校验：缺 SAN 即 fail-fast；TRUST_PROXY 同时启用时打印 warning
   validateHttpsPreconditions() {
-    if (!config.https.enabled) {
+    if (!httpsSettings.enabled) {
       return
     }
-    if (!config.https.san || config.https.san.trim().length === 0) {
+    if (httpsSettings.sanAutoDerived) {
+      logger.warn(
+        `⚠️  HTTPS_SAN not set; auto-derived SAN=${httpsSettings.san}. If clients connect via a public/NAT IP not listed here, set HTTPS_SAN to include it (e.g. HTTPS_SAN=IP:203.0.113.10,DNS:localhost,IP:127.0.0.1).`
+      )
+    }
+    if (!httpsSettings.san || httpsSettings.san.trim().length === 0) {
       logger.error(
-        '❌ HTTPS_ENABLED=true but HTTPS_SAN is empty. Provide at least one SAN, e.g. HTTPS_SAN=IP:203.0.113.10,DNS:localhost,IP:127.0.0.1'
+        '❌ HTTPS enabled but HTTPS_SAN is empty. Provide at least one SAN, e.g. HTTPS_SAN=IP:203.0.113.10,DNS:localhost,IP:127.0.0.1'
       )
       process.exit(1)
     }
     let parsedAltNames
     try {
-      parsedAltNames = certificateManager.parseSan(config.https.san)
+      parsedAltNames = certificateManager.parseSan(httpsSettings.san)
     } catch (err) {
       logger.error(
         `❌ HTTPS_SAN parse failed: ${err.message}. Example: HTTPS_SAN=IP:203.0.113.10,DNS:localhost,IP:127.0.0.1`
@@ -739,7 +749,7 @@ class Application {
   // 🎧 根据 HTTPS 开关构建 HTTP/HTTPS 监听器
   // HTTPS 分支：按"全有/仅缺 server/全缺/损坏"分支加载或生成证书，异常即 exit(1)
   resolveListener() {
-    if (!config.https.enabled) {
+    if (!httpsSettings.enabled) {
       return {
         server: this.app,
         scheme: 'http',
@@ -747,7 +757,7 @@ class Application {
       }
     }
 
-    const { certDir, san, caValidDays, certValidDays, keyBits, minTlsVersion } = config.https
+    const { certDir, san, caValidDays, certValidDays, keyBits, minTlsVersion } = httpsSettings
     const altNames = certificateManager.parseSan(san)
 
     let bundle
@@ -820,14 +830,14 @@ class Application {
       this.app
     )
 
-    if (config.https.dualStack) {
+    if (httpsSettings.dualStack) {
       return this.buildDualStackListener(httpsServer)
     }
 
     return {
       server: httpsServer,
       scheme: 'https',
-      port: config.https.port
+      port: httpsSettings.port
     }
   }
 

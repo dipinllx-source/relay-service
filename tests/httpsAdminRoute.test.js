@@ -27,18 +27,11 @@ jest.mock('../src/utils/logger', () => ({
   start: jest.fn()
 }))
 
-// Make config.https dynamically mutable via the mocked module (reassigned in each test)
-const mockConfig = {
-  https: {
-    enabled: false,
-    port: 3443,
-    minTlsVersion: 'TLSv1.2',
-    hstsEnabled: false,
-    certDir: ''
-  }
-}
-jest.mock('../../config/config', () => mockConfig, { virtual: true })
-jest.mock('../config/config', () => mockConfig, { virtual: true })
+// HTTPS 生效配置来自 env（src/utils/httpsSettings.js），按用例设置 process.env 驱动
+afterEach(() => {
+  delete process.env.HTTPS_ENABLED
+  delete process.env.HTTPS_CERT_DIR
+})
 
 const certificateManager = require('../src/utils/certificateManager')
 require('../src/routes/admin/https')
@@ -79,7 +72,7 @@ function mkTmpDir() {
 describe('admin https routes', () => {
   describe('GET /https/status', () => {
     test('when https is disabled, returns { enabled: false } only', async () => {
-      mockConfig.https.enabled = false
+      process.env.HTTPS_ENABLED = 'false'
       const handler = findGetHandler('/https/status')
       const res = createResponse()
       await handler({}, res)
@@ -87,11 +80,20 @@ describe('admin https routes', () => {
       expect(res.statusCode).toBe(200)
     })
 
+    test('defaults to enabled when HTTPS_ENABLED unset (opt-out, auto-on for upgrade/fresh install)', async () => {
+      delete process.env.HTTPS_ENABLED
+      const handler = findGetHandler('/https/status')
+      const res = createResponse()
+      await handler({}, res)
+      expect(res.body.success).toBe(true)
+      expect(res.body.data.enabled).toBe(true)
+    })
+
     test('when https is enabled but certs missing, returns warning', async () => {
       const dir = mkTmpDir()
       try {
-        mockConfig.https.enabled = true
-        mockConfig.https.certDir = dir
+        process.env.HTTPS_ENABLED = 'true'
+        process.env.HTTPS_CERT_DIR = dir
         const handler = findGetHandler('/https/status')
         const res = createResponse()
         await handler({}, res)
@@ -100,7 +102,6 @@ describe('admin https routes', () => {
         expect(res.body.data.warning).toMatch(/missing/i)
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
-        mockConfig.https.enabled = false
       }
     })
 
@@ -120,8 +121,8 @@ describe('admin https routes', () => {
           serverKeyPem: srv.keyPem
         })
 
-        mockConfig.https.enabled = true
-        mockConfig.https.certDir = dir
+        process.env.HTTPS_ENABLED = 'true'
+        process.env.HTTPS_CERT_DIR = dir
         const handler = findGetHandler('/https/status')
         const res = createResponse()
         await handler({}, res)
@@ -135,14 +136,13 @@ describe('admin https routes', () => {
         expect(res.body.data.certDaysRemaining).toBeGreaterThan(0)
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
-        mockConfig.https.enabled = false
       }
     })
   })
 
   describe('GET /https/ca', () => {
     test('returns 404 when https is disabled', async () => {
-      mockConfig.https.enabled = false
+      process.env.HTTPS_ENABLED = 'false'
       const handler = findGetHandler('/https/ca')
       const res = createResponse()
       await handler({}, res)
@@ -158,8 +158,8 @@ describe('admin https routes', () => {
           caKeyPem: ca.keyPem
         })
 
-        mockConfig.https.enabled = true
-        mockConfig.https.certDir = dir
+        process.env.HTTPS_ENABLED = 'true'
+        process.env.HTTPS_CERT_DIR = dir
         const handler = findGetHandler('/https/ca')
         const res = createResponse()
         await handler({}, res)
@@ -169,16 +169,12 @@ describe('admin https routes', () => {
         expect(res.body).toContain('BEGIN CERTIFICATE')
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
-        mockConfig.https.enabled = false
       }
     })
 
     test('SECURITY: handler never references private key filenames in its output path', () => {
       // 下载逻辑由 caCertFile 统一持有（管理端与公开端共用），安全不变量在该模块上断言。
-      const source = fs.readFileSync(
-        path.join(__dirname, '..', 'src/utils/caCertFile.js'),
-        'utf8'
-      )
+      const source = fs.readFileSync(path.join(__dirname, '..', 'src/utils/caCertFile.js'), 'utf8')
       // No .key file reads in the download handler
       expect(source).not.toMatch(/['"][^'"]*\.key['"]/)
       // ca.crt is a hard-coded string literal, not built from user input

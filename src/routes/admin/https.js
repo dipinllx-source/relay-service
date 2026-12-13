@@ -13,7 +13,7 @@ const fs = require('fs')
 const { authenticateAdmin } = require('../../middleware/auth')
 const { sendCaCert } = require('../../utils/caCertFile')
 const logger = require('../../utils/logger')
-const config = require('../../../config/config')
+const { resolveHttpsSettings } = require('../../utils/httpsSettings')
 const certificateManager = require('../../utils/certificateManager')
 
 const router = express.Router()
@@ -26,7 +26,8 @@ const CA_WARN_DAYS = 90
 
 router.get('/https/status', authenticateAdmin, async (req, res) => {
   try {
-    if (!config.https.enabled) {
+    const httpsSettings = resolveHttpsSettings()
+    if (!httpsSettings.enabled) {
       return res.json({
         success: true,
         data: {
@@ -35,14 +36,14 @@ router.get('/https/status', authenticateAdmin, async (req, res) => {
       })
     }
 
-    const paths = certificateManager.certPaths(config.https.certDir)
+    const paths = certificateManager.certPaths(httpsSettings.certDir)
     if (!fs.existsSync(paths.serverCert) || !fs.existsSync(paths.caCert)) {
       return res.json({
         success: true,
         data: {
           enabled: true,
-          port: config.https.port,
-          minTlsVersion: config.https.minTlsVersion,
+          port: httpsSettings.port,
+          minTlsVersion: httpsSettings.minTlsVersion,
           warning: 'HTTPS is enabled but certificate files are missing from disk'
         }
       })
@@ -69,9 +70,9 @@ router.get('/https/status', authenticateAdmin, async (req, res) => {
       success: true,
       data: {
         enabled: true,
-        port: config.https.port,
-        minTlsVersion: config.https.minTlsVersion,
-        hstsEnabled: config.https.hstsEnabled,
+        port: httpsSettings.port,
+        minTlsVersion: httpsSettings.minTlsVersion,
+        hstsEnabled: httpsSettings.hstsEnabled,
         certSubject: serverInfo.subject,
         certIssuer: serverInfo.issuer,
         certSan: serverInfo.sanList,

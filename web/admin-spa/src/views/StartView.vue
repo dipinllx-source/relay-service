@@ -147,7 +147,7 @@ const steps = [
   },
   {
     title: '选择 CLI 工具',
-    desc: '支持 Claude Code、Codex、Gemini CLI、Droid CLI 等主流 CLI 工具。',
+    desc: '支持 OpenClaw、Claude Code、Codex、Gemini Antigravity 等主流工具。',
     link: { to: '/tutorial', text: '查看使用教程' }
   },
   {

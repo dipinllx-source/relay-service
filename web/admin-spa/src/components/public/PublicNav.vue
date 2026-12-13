@@ -113,6 +113,16 @@
               <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" />
             </svg>
           </a>
+          <router-link
+            :class="{ 'apple-nav__link--active': active === 'certificate' }"
+            to="/certificate"
+            >证书下载</router-link
+          >
+          <router-link
+            :class="{ 'apple-nav__link--active': active === 'diagnostics' }"
+            to="/diagnostics"
+            >接入自检</router-link
+          >
         </div>
 
         <div class="apple-nav__cta">

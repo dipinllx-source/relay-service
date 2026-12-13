@@ -6,6 +6,8 @@ const fs = require('fs')
 const redis = require('../models/redis')
 const logger = require('../utils/logger')
 const config = require('../../config/config')
+const certificateManager = require('../utils/certificateManager')
+const { readCaPem, fingerprintSha256, sendCaCert } = require('../utils/caCertFile')
 
 // redis.setSession 的 ttl 单位是秒，而 adminSessionTimeout 配置单位是毫秒（响应里的 expiresIn 也按毫秒给前端）。
 // 之前直接传毫秒值，导致会话 TTL 被放大 1000 倍（24h → ~1000 天），泄露的 token 长期有效。
@@ -451,6 +453,39 @@ router.post('/auth/refresh', async (req, res) => {
       error: 'Token refresh failed',
       message: 'Internal server error'
     })
+  }
+})
+
+// ==================== 公开 CA 证书分发（免登录）====================
+// ca.crt 只含公钥，且 TLS 握手本身就会送出它，所以免认证下载不增加泄露面。
+// 这里只暴露证书本体与证书自身的元数据；端口 / SAN / TLS 配置等仍只在管理端返回。
+router.get('/https/ca', (req, res) => {
+  try {
+    return sendCaCert(res)
+  } catch (error) {
+    logger.error('❌ Failed to serve public CA certificate:', error)
+    return res.status(500).json({ error: 'Failed to serve CA certificate' })
+  }
+})
+
+router.get('/https/ca-info', (req, res) => {
+  try {
+    const result = readCaPem()
+    if (!result.pem) {
+      return res.status(result.status).json({ enabled: false, error: result.error })
+    }
+    const desc = certificateManager.describeCert(result.pem)
+    return res.json({
+      enabled: true,
+      subject: desc.subject,
+      notBefore: desc.notBefore,
+      notAfter: desc.notAfter,
+      daysRemaining: desc.daysRemaining,
+      fingerprintSha256: fingerprintSha256(result.pem)
+    })
+  } catch (error) {
+    logger.error('❌ Failed to read public CA info:', error)
+    return res.status(500).json({ enabled: false, error: 'Failed to read CA certificate' })
   }
 })
 

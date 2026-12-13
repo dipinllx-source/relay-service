@@ -72,22 +72,12 @@ class InvalidSanError extends Error {
 // parseSan：解析 SAN 字符串到 node-forge 的 altNames 数组
 // 格式：IP:<addr>,DNS:<name>,...；无前缀 / 空条目 / 前缀非法抛 InvalidSanError
 //
-// 自动派生：每条 IPv4 条目自动附加其 IPv4-mapped IPv6 形式（::ffff:a.b.c.d）。
-// 原因：双栈 Node 客户端可能以 ::ffff:a.b.c.d 形式发起连接（RFC 4291），
-// 若证书 SAN 仅含裸 IPv4 会触发 ERR_TLS_CERT_ALTNAME_INVALID。
+// 禁止 IPv4-mapped IPv6（::ffff:a.b.c.d）：Go 的 crypto/x509 直接拒绝整张证书
+// （"SAN iPAddress contains IPv4-mapped IPv6 address"），客户端连握手都开始不了。
+// 双栈客户端以 mapped 形式连接时，OpenSSL/Node 会按裸 IPv4 条目匹配，无需该形式。
 // ---------------------------------------------------------------------------
 
-const IPV4_REGEX = /^(?:\d{1,3}\.){3}\d{1,3}$/
-
-// 将 IPv4 点分形式（a.b.c.d）转为 IPv4-mapped IPv6 的十六进制形式（::ffff:XXXX:XXXX）
-// node-forge 要求纯十六进制 IPv6，不接受 ::ffff:a.b.c.d 的点分混合形式；
-// 底层 16 字节与点分形式完全一致，TLS 握手中的字节比对同样匹配客户端 ::ffff:a.b.c.d 连接。
-function ipv4ToMappedIpv6Hex(ipv4) {
-  const parts = ipv4.split('.').map((p) => parseInt(p, 10))
-  const hi = ((parts[0] << 8) | parts[1]).toString(16)
-  const lo = ((parts[2] << 8) | parts[3]).toString(16)
-  return `::ffff:${hi}:${lo}`
-}
+const IPV4_MAPPED_REGEX = /^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/i
 
 function parseSan(sanString) {
   if (!sanString || typeof sanString !== 'string' || sanString.trim().length === 0) {
@@ -128,11 +118,13 @@ function parseSan(sanString) {
       throw new InvalidSanError(`SAN entry "${entry}" has empty value`)
     }
     if (type === 'IP') {
+      if (IPV4_MAPPED_REGEX.test(value)) {
+        throw new InvalidSanError(
+          `SAN entry "${entry}" is an IPv4-mapped IPv6 address, which Go clients reject outright. Use the plain IPv4 form instead.`
+        )
+      }
       // node-forge altNames: { type: 7, ip: '...' }
       pushIp(value)
-      if (IPV4_REGEX.test(value)) {
-        pushIp(ipv4ToMappedIpv6Hex(value))
-      }
     } else if (type === 'DNS') {
       // node-forge altNames: { type: 2, value: '...' }
       altNames.push({ type: 2, value })

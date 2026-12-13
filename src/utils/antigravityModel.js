@@ -129,7 +129,26 @@ function getAntigravityModelMetadata(modelName) {
   return null
 }
 
-function mapAntigravityUpstreamModel(model) {
+// 这些族的裸名在上游 404，只有变体名可用（fetchAvailableModels 证实）。
+// carbon 上游没有 xhigh，故不列入，落到默认档。
+const ANTIGRAVITY_TIER_VARIANTS = {
+  'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'],
+  'gemini-4-neon': ['low', 'medium', 'high', 'xhigh'],
+  'gemini-4-carbon': ['low', 'medium', 'high']
+}
+const ANTIGRAVITY_DEFAULT_TIER = 'high'
+
+function resolveAntigravityTier(family, thinkingLevel) {
+  const requested = String(thinkingLevel || '')
+    .trim()
+    .toLowerCase()
+  if (requested && ANTIGRAVITY_TIER_VARIANTS[family].includes(requested)) {
+    return requested
+  }
+  return ANTIGRAVITY_DEFAULT_TIER
+}
+
+function mapAntigravityUpstreamModel(model, thinkingLevel) {
   const normalized = normalizeAntigravityModelInput(model)
   let upstream = Object.prototype.hasOwnProperty.call(ALIAS_TO_UPSTREAM, normalized)
     ? ALIAS_TO_UPSTREAM[normalized]
@@ -139,18 +158,18 @@ function mapAntigravityUpstreamModel(model) {
     upstream = upstream.replace(/^gemini-/, '')
   }
 
+  // Antigravity genai 客户端只发裸名 + thinkingConfig.thinkingLevel，档位靠这里落到变体；
+  // 无 thinkingLevel 时沿用 agy CLI 的 -high 默认（抓包对齐）。
+  if (Object.prototype.hasOwnProperty.call(ANTIGRAVITY_TIER_VARIANTS, upstream)) {
+    return `${upstream}-${resolveAntigravityTier(upstream, thinkingLevel)}`
+  }
+
   const mapping = {
     // Opus：上游更常见的是 thinking 变体（CLIProxyAPI 也按此处理）
     'claude-opus-4-5': 'claude-opus-4-5-thinking',
     'claude-opus-4-6': 'claude-opus-4-6-thinking',
     // Gemini thinking 变体回退
-    'gemini-2.5-flash-thinking': 'gemini-2.5-flash',
-    // consumer 档上游只暴露 -low/-medium/-high/-xhigh 等变体（fetchAvailableModels 证实），
-    // 裸 gemini-4-hydrogen 会 404；agy CLI 默认映射到 -high（抓包对齐）。
-    'gemini-4-hydrogen': 'gemini-4-hydrogen-high',
-    // neon / carbon 同族：上游 likewise 只有变体名，裸名 404。
-    'gemini-4-neon': 'gemini-4-neon-high',
-    'gemini-4-carbon': 'gemini-4-carbon-high'
+    'gemini-2.5-flash-thinking': 'gemini-2.5-flash'
   }
 
   return mapping[upstream] || upstream

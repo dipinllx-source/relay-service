@@ -8,16 +8,14 @@
 import OpenClawTutorial from '@/components/tutorial/OpenClawTutorial.vue'
 import ClaudeCodeTutorial from '@/components/tutorial/ClaudeCodeTutorial.vue'
 import CodexTutorial from '@/components/tutorial/CodexTutorial.vue'
-import GeminiCliTutorial from '@/components/tutorial/GeminiCliTutorial.vue'
-import DroidCliTutorial from '@/components/tutorial/DroidCliTutorial.vue'
+import AntigravityTutorial from '@/components/tutorial/AntigravityTutorial.vue'
 
 /** 仅元信息：供只渲染工具入口、不渲染教程正文的页面使用 */
 export const cliToolsMeta = [
   { key: 'openclaw', name: 'OpenClaw', icon: 'fas fa-shrimp' },
   { key: 'claude-code', name: 'Claude Code', icon: 'fas fa-robot' },
   { key: 'codex', name: 'Codex', icon: 'fas fa-code' },
-  { key: 'gemini-cli', name: 'Gemini CLI', icon: 'fab fa-google' },
-  { key: 'droid-cli', name: 'Droid CLI', icon: 'fas fa-terminal' }
+  { key: 'antigravity', name: 'Gemini Antigravity', icon: 'fas fa-rocket' }
 ]
 
 /**
@@ -52,13 +50,12 @@ export const cliToolSteps = {
     },
     { id: 'tut-step-faq', label: '常见问题', icon: 'fas fa-wrench', group: 'more' }
   ],
-  'gemini-cli': [
-    { id: 'tut-step-node', label: '安装 Node.js', icon: 'fab fa-node-js', group: 'steps' },
-    { id: 'tut-step-config', label: '配置环境变量', icon: 'fas fa-cog', group: 'steps' }
-  ],
-  'droid-cli': [
-    { id: 'tut-step-node', label: '安装 Node.js', icon: 'fab fa-node-js', group: 'steps' },
-    { id: 'tut-step-config', label: '配置 Droid CLI', icon: 'fas fa-cog', group: 'steps' }
+  antigravity: [
+    { id: 'tut-step-install', label: '安装', icon: 'fas fa-download', group: 'steps' },
+    { id: 'tut-step-oneclick', label: '一键配置', icon: 'fas fa-bolt', group: 'steps' },
+    { id: 'tut-step-manual', label: '手动配置', icon: 'fas fa-cog', group: 'steps' },
+    { id: 'tut-step-start', label: '启动', icon: 'fas fa-play', group: 'steps' },
+    { id: 'tut-step-faq', label: '常见问题', icon: 'fas fa-wrench', group: 'more' }
   ]
 }
 
@@ -66,8 +63,7 @@ const tutorialComponents = {
   openclaw: OpenClawTutorial,
   'claude-code': ClaudeCodeTutorial,
   codex: CodexTutorial,
-  'gemini-cli': GeminiCliTutorial,
-  'droid-cli': DroidCliTutorial
+  antigravity: AntigravityTutorial
 }
 
 /** 元信息 + 教程组件：供实际渲染教程正文的页面使用 */

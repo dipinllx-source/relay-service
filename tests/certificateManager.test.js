@@ -15,20 +15,17 @@ function rmTmp(dir) {
 
 describe('certificateManager', () => {
   describe('parseSan', () => {
-    it('parses IP and DNS entries and auto-derives IPv4-mapped IPv6 for each IPv4', () => {
+    it('parses IP and DNS entries without deriving IPv4-mapped IPv6', () => {
       const altNames = cm.parseSan('IP:127.0.0.1,DNS:localhost,IP:203.0.113.10')
-      // IPv4-mapped IPv6 以十六进制紧凑形式存储（node-forge 不接受点分混合形式）
-      // 127.0.0.1 → ::ffff:7f00:1；203.0.113.10 → ::ffff:cb00:710a
+      // 不派生 ::ffff:a.b.c.d：Go crypto/x509 会整张证书拒绝
       expect(altNames).toEqual([
         { type: 7, ip: '127.0.0.1' },
-        { type: 7, ip: '::ffff:7f00:1' },
         { type: 2, value: 'localhost' },
-        { type: 7, ip: '203.0.113.10' },
-        { type: 7, ip: '::ffff:cb00:710a' }
+        { type: 7, ip: '203.0.113.10' }
       ])
     })
 
-    it('does not auto-derive for IPv6 entries', () => {
+    it('keeps native IPv6 entries as-is', () => {
       const altNames = cm.parseSan('IP:::1,IP:2408:4005::1')
       expect(altNames).toEqual([
         { type: 7, ip: '::1' },
@@ -36,19 +33,15 @@ describe('certificateManager', () => {
       ])
     })
 
-    it('deduplicates if user already supplied the mapped form explicitly', () => {
-      const altNames = cm.parseSan('IP:127.0.0.1,IP:::ffff:7f00:1')
-      expect(altNames).toEqual([
-        { type: 7, ip: '127.0.0.1' },
-        { type: 7, ip: '::ffff:7f00:1' }
-      ])
+    it('rejects explicitly supplied IPv4-mapped IPv6 (Go clients reject such certs)', () => {
+      expect(() => cm.parseSan('IP:127.0.0.1,IP:::ffff:7f00:1')).toThrow(cm.InvalidSanError)
+      expect(() => cm.parseSan('IP:::ffff:cb00:710a')).toThrow(/IPv4-mapped/)
     })
 
     it('trims whitespace around entries and values', () => {
       const altNames = cm.parseSan(' IP: 127.0.0.1 , DNS: localhost ')
       expect(altNames).toEqual([
         { type: 7, ip: '127.0.0.1' },
-        { type: 7, ip: '::ffff:7f00:1' },
         { type: 2, value: 'localhost' }
       ])
     })
@@ -107,8 +100,8 @@ describe('certificateManager', () => {
       expect(eku.serverAuth).toBe(true)
       const sanExt = cert.getExtension('subjectAltName')
       const names = sanExt.altNames.map((a) => (a.type === 7 ? `IP:${a.ip}` : `DNS:${a.value}`))
-      // parseSan 为 IPv4 自动派生 IPv4-mapped IPv6（供双栈 Node 客户端使用）
-      expect(names).toEqual(['IP:127.0.0.1', 'IP:::ffff:7f00:1', 'DNS:localhost'])
+      // 不含 IPv4-mapped IPv6：Go crypto/x509 会整张证书拒绝
+      expect(names).toEqual(['IP:127.0.0.1', 'DNS:localhost'])
       // issuer == CA subject
       const caCert = forge.pki.certificateFromPem(ca.certPem)
       expect(cert.issuer.hash).toBe(caCert.subject.hash)
@@ -191,7 +184,7 @@ describe('certificateManager', () => {
       })
       const desc = cm.describeCert(srv.certPem)
       expect(desc.issuer).toContain('Relay Service')
-      expect(desc.sanList).toEqual(['IP:127.0.0.1', 'IP:::ffff:7f00:1', 'DNS:localhost'])
+      expect(desc.sanList).toEqual(['IP:127.0.0.1', 'DNS:localhost'])
       expect(desc.daysRemaining).toBeGreaterThanOrEqual(4)
       expect(desc.daysRemaining).toBeLessThanOrEqual(5)
       expect(typeof desc.serialNumber).toBe('string')

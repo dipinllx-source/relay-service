@@ -5,6 +5,8 @@ const compression = require('compression')
 const path = require('path')
 const fs = require('fs')
 const https = require('https')
+const http = require('http')
+const net = require('net')
 const bcrypt = require('bcryptjs')
 
 const config = require('../config/config')
@@ -662,16 +664,22 @@ class Application {
       const listener = this.resolveListener()
 
       this.server = listener.server.listen(listener.port, config.server.host, () => {
-        const base = `${listener.scheme}://${config.server.host}:${listener.port}`
+        const urlScheme = listener.scheme === 'dual' ? 'https' : listener.scheme
+        const base = `${urlScheme}://${config.server.host}:${listener.port}`
         logger.start(`Relay Service started on ${config.server.host}:${listener.port}`)
         logger.info(`🌐 Web interface: ${base}/admin-next`)
         logger.info(`🔗 API endpoint: ${base}/api/v1/messages`)
         logger.info(`⚙️  Admin API: ${base}/admin`)
         logger.info(`🏥 Health check: ${base}/health`)
         logger.info(`📊 Metrics: ${base}/metrics`)
-        if (listener.scheme === 'https') {
+        if (listener.scheme === 'https' || listener.scheme === 'dual') {
           logger.info(
             `🔒 HTTPS enabled (minVersion: ${config.https.minTlsVersion}); download CA: ${base}/admin/https/ca (admin login required)`
+          )
+        }
+        if (listener.scheme === 'dual') {
+          logger.info(
+            `🔀 dual-stack on single port: https and http both served on ${listener.port} (http://${config.server.host}:${listener.port} still works)`
           )
         }
         logger.info(`🗄️  metadata backend: ${config.metadata.backend}`)
@@ -812,10 +820,87 @@ class Application {
       this.app
     )
 
+    if (config.https.dualStack) {
+      return this.buildDualStackListener(httpsServer)
+    }
+
     return {
       server: httpsServer,
       scheme: 'https',
       port: config.https.port
+    }
+  }
+
+  // 🎧 双协议单端口：TLS handshake 首字节 0x16 走 https，其余走 http。
+  // 用于已放行端口上同时服务旧 http 客户端与强制 https 的客户端，避免新开公网端口。
+  buildDualStackListener(httpsServer) {
+    const httpServer = http.createServer(this.app)
+    // 两个下游 server 必须各自兜住 error，否则未捕获的 'error' 会掀翻整个进程。
+    for (const s of [httpServer, httpsServer]) {
+      s.on('error', (err) => logger.error(`❌ dual-stack downstream: ${err.message}`))
+      s.on('clientError', (err, sock) => {
+        logger.warn(`⚠️  dual-stack clientError: ${err.code || err.message}`)
+        if (sock && !sock.destroyed) {
+          sock.destroy()
+        }
+      })
+    }
+
+    // 首字节等待放宽到 60s：连接池会预建连并空闲持有，过早 destroy 会让客户端
+    // 拿到已失效的 fd，表现为 connect/write 阶段的 bad file descriptor。
+    const FIRST_BYTE_TIMEOUT_MS = 60000
+    let timedOut = 0
+
+    const dispatcher = net.createServer((socket) => {
+      let handedOff = false
+      const cleanup = () => {
+        clearTimeout(timer)
+        socket.removeListener('error', onError)
+        socket.removeListener('close', cleanup)
+      }
+      const onError = (err) => {
+        // 交接前出错才归我们管；交接后由下游 server 负责，避免重复 destroy。
+        if (!handedOff) {
+          logger.warn(`⚠️  dual-stack socket error before handoff: ${err.code || err.message}`)
+          cleanup()
+          if (!socket.destroyed) {
+            socket.destroy()
+          }
+        }
+      }
+      const timer = setTimeout(() => {
+        if (handedOff || socket.destroyed) {
+          return
+        }
+        timedOut += 1
+        logger.warn(
+          `⚠️  dual-stack: no first byte in ${FIRST_BYTE_TIMEOUT_MS}ms, closing idle socket (total ${timedOut})`
+        )
+        cleanup()
+        socket.destroy()
+      }, FIRST_BYTE_TIMEOUT_MS)
+
+      socket.on('error', onError)
+      socket.once('close', cleanup)
+      socket.once('data', (buf) => {
+        cleanup()
+        handedOff = true
+        socket.pause()
+        socket.unshift(buf)
+        const target = buf[0] === 0x16 ? httpsServer : httpServer
+        target.emit('connection', socket)
+        process.nextTick(() => {
+          if (!socket.destroyed) {
+            socket.resume()
+          }
+        })
+      })
+    })
+    dispatcher.on('error', (err) => logger.error(`❌ dual-stack dispatcher: ${err.message}`))
+    return {
+      server: dispatcher,
+      scheme: 'dual',
+      port: config.server.port
     }
   }
 

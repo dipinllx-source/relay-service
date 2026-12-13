@@ -98,7 +98,23 @@ const route = useRoute()
 const demoBodyRef = ref(null)
 const demoFrameRef = ref(null)
 
-const activeTutorialSystem = ref('windows')
+// 按访客系统预选，避免 Mac 用户看到 PowerShell 指令
+const detectSystem = () => {
+  const ua = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '')
+    .toString()
+    .toLowerCase()
+  if (ua.includes('win')) {
+    return 'windows'
+  }
+  if (ua.includes('mac') || ua.includes('iphone') || ua.includes('ipad')) {
+    return 'macos'
+  }
+  if (ua.includes('linux') || ua.includes('android')) {
+    return 'linux'
+  }
+  return 'macos'
+}
+const activeTutorialSystem = ref(detectSystem())
 const activeCliTool = ref('claude-code')
 const activeStepId = ref('')
 

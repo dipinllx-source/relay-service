@@ -77,7 +77,11 @@ function resolveAntigravitySessionId(sessionId, requestData) {
 }
 
 function buildAntigravityEnvelope({ requestData, projectId, sessionId, userPromptId }) {
-  const model = mapAntigravityUpstreamModel(requestData?.model)
+  const thinkingConfig = requestData?.request?.generationConfig?.thinkingConfig
+  const model = mapAntigravityUpstreamModel(
+    requestData?.model,
+    thinkingConfig?.thinkingLevel || thinkingConfig?.thinking_level
+  )
   const resolvedProjectId = resolveAntigravityProjectId(projectId, requestData)
   const resolvedSessionId = resolveAntigravitySessionId(sessionId, requestData)
   const requestPayload = {

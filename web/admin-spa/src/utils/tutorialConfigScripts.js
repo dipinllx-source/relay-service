@@ -1,5 +1,5 @@
 /**
- * Claude Code / Codex / Gemini CLI / Droid CLI 教程「一键配置」脚本生成器。
+ * Claude Code / Codex 教程「一键配置」脚本生成器。
  *
  * 与 OpenClaw 教程同一思路：页面里填一次 API Key，生成可整段粘贴执行的脚本。
  * 脚本主体统一交给 Node.js 执行（安装这些 CLI 的前提就是有 Node.js），
@@ -85,43 +85,58 @@ export const buildCodexScript = (platform, { baseUrl, apiKey, model }) => {
 }
 
 /**
- * Gemini CLI：三个环境变量写成用户级环境变量，并在 settings.json 里选定 API Key 认证。
- *
- * 不写 ~/.gemini/.env：Gemini CLI 只在「受信任文件夹」里读取该文件，
- * 非交互（-p）或未信任的目录下会报 must specify the GEMINI_API_KEY。
- * macOS / Linux 写入 shell 配置文件中带标记的一段（重复执行只替换这一段），
- * Windows 用 setx 写入用户级环境变量。
+ * Antigravity 桌面版：直接执行的追加脚本，不让使用者手改配置文件。
+ * 桌面版不依赖 Node，故用原生 shell / PowerShell，不引入额外运行时。
+ * 行为：下载根证书 → 备份 shell 配置 → 幂等替换带标记的一段 → 提示重启应用。
+ * 脚本正文保持纯 ASCII（PowerShell 5.1 管道传文本按 ASCII 编码）。
  */
-export const buildGeminiScript = (platform, { baseUrl, apiKey, model }) =>
-  wrapNodeScript(platform, [
-    ...preamble(apiKey),
-    `const vars = { GOOGLE_GEMINI_BASE_URL: ${js(baseUrl)}, GEMINI_API_KEY: KEY, GEMINI_MODEL: ${js(model)} };`,
-    "if (process.platform === 'win32') { for (const k of Object.keys(vars)) require('child_process').execFileSync('setx', [k, vars[k]], { stdio: 'ignore' }); console.log('Saved user environment variables. Open a new PowerShell window before running gemini.'); } else {",
-    "const sh = process.env.SHELL || '';",
-    "const rc = path.join(home, /zsh/.test(sh) || (!/bash/.test(sh) && process.platform === 'darwin') ? '.zshrc' : '.bashrc');",
-    "const begin = '# >>> relay-service gemini-cli >>>', end = '# <<< relay-service gemini-cli <<<';",
-    "let text = fs.existsSync(rc) ? fs.readFileSync(rc, 'utf8') : '';",
-    "if (text) fs.copyFileSync(rc, rc + '.bak');",
-    'const from = text.indexOf(begin), to = text.indexOf(end);',
-    'if (from !== -1 && to > from) text = text.slice(0, from) + text.slice(to + end.length);',
-    String.raw`const block = [begin].concat(Object.keys(vars).map((k) => 'export ' + k + "='" + vars[k] + "'"), [end]).join('\n');`,
-    String.raw`writeFile(rc, text.replace(/\s*$/, '') + (text.trim() ? '\n\n' : '') + block + '\n');`,
-    "console.log('Open a new terminal, or run: source ' + rc); }",
-    "const settingsFile = path.join(home, '.gemini', 'settings.json');",
-    'const settings = readJson(settingsFile);',
-    'settings.security = Object.assign({}, settings.security);',
-    "settings.security.auth = Object.assign({}, settings.security.auth, { selectedType: 'gemini-api-key' });",
-    'writeJson(settingsFile, settings);'
-  ])
+export const buildAntigravityScript = (platform, { gatewayUrl, apiKey, caUrl, envLines }) => {
+  const key = apiKey || SCRIPT_KEY_PLACEHOLDER
+  const BEGIN = '# >>> relay antigravity >>>'
+  const END = '# <<< relay antigravity <<<'
 
-/** Droid CLI：在 ~/.factory/settings.json 的 customModels 中按 model+baseUrl 更新 */
-export const buildDroidScript = (platform, { models, apiKey }) =>
-  wrapNodeScript(platform, [
-    ...preamble(apiKey),
-    "const settingsFile = path.join(home, '.factory', 'settings.json');",
-    'const settings = readJson(settingsFile);',
-    `const mine = ${js(models)}.map((m) => Object.assign(m, { apiKey: KEY }));`,
-    'const others = (Array.isArray(settings.customModels) ? settings.customModels : []).filter((m) => !mine.some((n) => n.model === m.model && n.baseUrl === m.baseUrl));',
-    'settings.customModels = others.concat(mine);',
-    'writeJson(settingsFile, settings);'
-  ])
+  if (platform === 'windows') {
+    return [
+      `$ErrorActionPreference = 'Stop'`,
+      `if ('${key}' -eq '${SCRIPT_KEY_PLACEHOLDER}') { Write-Error 'Replace YOUR_API_KEY with your API key first.'; return }`,
+      `$dir = Join-Path $env:USERPROFILE '.antigravity-relay'`,
+      `New-Item -ItemType Directory -Force -Path $dir | Out-Null`,
+      `$ca = Join-Path $dir 'relay-ca.crt'`,
+      `Invoke-WebRequest -Uri ${js(caUrl)} -OutFile $ca`,
+      `[Environment]::SetEnvironmentVariable('AGY_LLM_GATEWAY_URL', ${js(gatewayUrl)}, 'User')`,
+      `[Environment]::SetEnvironmentVariable('AGY_LLM_GATEWAY_API_KEY', '${key}', 'User')`,
+      `[Environment]::SetEnvironmentVariable('AGY_LLM_GATEWAY_CA_CERT', $ca, 'User')`,
+      ...envLines
+        .map((l) => {
+          const m = l.match(/^export ([A-Z_]+)=(.*)$/)
+          if (!m) return null
+          const val = m[2].replace(/^"|"$/g, '')
+          return `[Environment]::SetEnvironmentVariable('${m[1]}', ${js(val)}, 'User')`
+        })
+        .filter(Boolean),
+      `Write-Host 'Done. Quit Antigravity completely, then open it again.'`
+    ]
+  }
+
+  return [
+    `set -e`,
+    `if [ '${key}' = '${SCRIPT_KEY_PLACEHOLDER}' ]; then echo 'Replace YOUR_API_KEY with your API key first.' >&2; exit 1; fi`,
+    `DIR="$HOME/.antigravity-relay"`,
+    `mkdir -p "$DIR"`,
+    `curl -fsS -o "$DIR/relay-ca.crt" ${js(caUrl)}`,
+    `RC="$HOME/.zshrc"; if [ -n "$BASH_VERSION" ]; then RC="$HOME/.bashrc"; fi`,
+    `touch "$RC"; cp "$RC" "$RC.bak"`,
+    `B=${js(BEGIN)}; E=${js(END)}`,
+    `awk -v b="$B" -v e="$E" 'index($0,b){s=1} !s{print} index($0,e){s=0}' "$RC" > "$RC.agytmp" && mv "$RC.agytmp" "$RC"`,
+    `cat >> "$RC" <<'AGYEOF'`,
+    ``,
+    BEGIN,
+    `export AGY_LLM_GATEWAY_URL=${js(gatewayUrl)}`,
+    `export AGY_LLM_GATEWAY_API_KEY=${js(key)}`,
+    `export AGY_LLM_GATEWAY_CA_CERT="$HOME/.antigravity-relay/relay-ca.crt"`,
+    ...envLines,
+    END,
+    `AGYEOF`,
+    `echo "Updated $RC (backup: $RC.bak). Quit Antigravity completely, then open it again."`
+  ]
+}

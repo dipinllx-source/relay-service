@@ -10,12 +10,17 @@ const config = {
     trustProxy: process.env.TRUST_PROXY === 'true'
   },
 
-  // 🔒 HTTPS 监听配置（一把开关；启用后仅监听 HTTPS 端口，HTTP 端口不再监听）
+  // 🔒 HTTPS 监听配置（一把开关 HTTPS_ENABLED）
   // 启用流程：设置 HTTPS_ENABLED=true + 填写 HTTPS_SAN → 重启进程
+  // 默认（dualStack=false）：仅监听 HTTPS 端口（https.port），HTTP 端口不再监听。
+  // 双协议（dualStack=true）：在 server.port 上按 TLS 首字节分流，http 与 https 共存，
+  //   不新开端口；此模式下 https.port 不生效。需同时 HTTPS_ENABLED=true。
   // 详细说明见 README 与 openspec/changes/add-https-support/design.md
   https: {
     enabled: process.env.HTTPS_ENABLED === 'true',
     port: parseInt(process.env.HTTPS_PORT) || 3443,
+    // 双协议单端口：http/https 共存于 server.port，避免新开公网端口
+    dualStack: process.env.HTTPS_DUAL_STACK === 'true',
     // SAN 示例：IP:203.0.113.10,DNS:localhost,IP:127.0.0.1
     san: process.env.HTTPS_SAN || '',
     certDir: process.env.HTTPS_CERT_DIR || path.join(__dirname, '..', 'data', 'certs'),

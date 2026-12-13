@@ -7,6 +7,8 @@ import { APP_CONFIG, showToast } from '@/utils/tools'
 const LandingView = () => import('@/views/LandingView.vue')
 const TutorialLandingView = () => import('@/views/TutorialLandingView.vue')
 const StartView = () => import('@/views/StartView.vue')
+const CertificateView = () => import('@/views/CertificateView.vue')
+const DiagnosticsView = () => import('@/views/DiagnosticsView.vue')
 const LoginView = () => import('@/views/LoginView.vue')
 const UserLoginView = () => import('@/views/UserLoginView.vue')
 const UserDashboardView = () => import('@/views/UserDashboardView.vue')
@@ -40,6 +42,18 @@ const routes = [
     path: '/start',
     name: 'Start',
     component: StartView,
+    meta: { requiresAuth: false }
+  },
+  {
+    path: '/certificate',
+    name: 'Certificate',
+    component: CertificateView,
+    meta: { requiresAuth: false }
+  },
+  {
+    path: '/diagnostics',
+    name: 'Diagnostics',
+    component: DiagnosticsView,
     meta: { requiresAuth: false }
   },
   {

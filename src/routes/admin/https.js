@@ -9,9 +9,9 @@
 
 const express = require('express')
 const fs = require('fs')
-const path = require('path')
 
 const { authenticateAdmin } = require('../../middleware/auth')
+const { sendCaCert } = require('../../utils/caCertFile')
 const logger = require('../../utils/logger')
 const config = require('../../../config/config')
 const certificateManager = require('../../utils/certificateManager')
@@ -101,37 +101,7 @@ router.get('/https/status', authenticateAdmin, async (req, res) => {
 
 router.get('/https/ca', authenticateAdmin, async (req, res) => {
   try {
-    if (!config.https.enabled) {
-      return res.status(404).json({
-        error: 'HTTPS not enabled',
-        message: 'HTTPS is currently disabled; no CA certificate to download'
-      })
-    }
-
-    // 路径 hardcode 为 certDir + 'ca.crt'，禁止任何动态拼接
-    const caCertPath = path.join(config.https.certDir, 'ca.crt')
-    if (!fs.existsSync(caCertPath)) {
-      return res.status(404).json({
-        error: 'CA certificate not found',
-        message: 'HTTPS is enabled but ca.crt does not exist on disk yet'
-      })
-    }
-
-    const caPem = fs.readFileSync(caCertPath, 'utf8')
-    // 防御式自检：确保内容是 PEM 证书，而非任何其他内容
-    if (!caPem.includes('BEGIN CERTIFICATE')) {
-      logger.error(
-        `🔒 SECURITY: ${caCertPath} does not contain a PEM CERTIFICATE block. Refusing to serve.`
-      )
-      return res.status(500).json({
-        error: 'CA file format error'
-      })
-    }
-
-    res.setHeader('Content-Type', 'application/x-x509-ca-cert')
-    res.setHeader('Content-Disposition', 'attachment; filename="ca.crt"')
-    res.setHeader('Cache-Control', 'no-store')
-    return res.status(200).send(caPem)
+    return sendCaCert(res)
   } catch (error) {
     logger.error('❌ Failed to serve CA certificate:', error)
     return res.status(500).json({

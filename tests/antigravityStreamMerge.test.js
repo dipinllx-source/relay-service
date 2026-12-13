@@ -18,6 +18,30 @@ describe('mapAntigravityUpstreamModel gemini-4 裸名映射', () => {
     expect(mapAntigravityUpstreamModel('gemini-4-neon-high')).toBe('gemini-4-neon-high')
     expect(mapAntigravityUpstreamModel('gemini-4-hydrogen-medium')).toBe('gemini-4-hydrogen-medium')
   })
+
+  it('thinkingLevel 决定变体（Antigravity genai 只发裸名 + 档位）', () => {
+    expect(mapAntigravityUpstreamModel('gemini-4-neon', 'LOW')).toBe('gemini-4-neon-low')
+    expect(mapAntigravityUpstreamModel('gemini-4-neon', 'MEDIUM')).toBe('gemini-4-neon-medium')
+    expect(mapAntigravityUpstreamModel('gemini-4-neon', 'HIGH')).toBe('gemini-4-neon-high')
+    expect(mapAntigravityUpstreamModel('gemini-4-neon', 'XHIGH')).toBe('gemini-4-neon-xhigh')
+    expect(mapAntigravityUpstreamModel('gemini-4-carbon', 'LOW')).toBe('gemini-4-carbon-low')
+    expect(mapAntigravityUpstreamModel('models/gemini-4-neon', 'MEDIUM')).toBe(
+      'gemini-4-neon-medium'
+    )
+  })
+
+  it('carbon 上游无 xhigh，XHIGH 落到默认档', () => {
+    expect(mapAntigravityUpstreamModel('gemini-4-carbon', 'XHIGH')).toBe('gemini-4-carbon-high')
+  })
+
+  it('空值与未知档位落到默认 -high', () => {
+    expect(mapAntigravityUpstreamModel('gemini-4-neon', '')).toBe('gemini-4-neon-high')
+    expect(mapAntigravityUpstreamModel('gemini-4-neon', 'BOGUS')).toBe('gemini-4-neon-high')
+  })
+
+  it('显式变体名优先于 thinkingLevel', () => {
+    expect(mapAntigravityUpstreamModel('gemini-4-neon-xhigh', 'LOW')).toBe('gemini-4-neon-xhigh')
+  })
 })
 
 describe('parseAntigravitySseChunks', () => {

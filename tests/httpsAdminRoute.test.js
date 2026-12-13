@@ -128,8 +128,8 @@ describe('admin https routes', () => {
         expect(res.body.success).toBe(true)
         expect(res.body.data.enabled).toBe(true)
         expect(res.body.data.port).toBe(3443)
-        // parseSan 为 IPv4 自动派生 IPv4-mapped IPv6 SAN
-        expect(res.body.data.certSan).toEqual(['IP:127.0.0.1', 'IP:::ffff:7f00:1', 'DNS:localhost'])
+        // 不含 IPv4-mapped IPv6：Go crypto/x509 会整张证书拒绝
+        expect(res.body.data.certSan).toEqual(['IP:127.0.0.1', 'DNS:localhost'])
         expect(res.body.data.caSubject).toContain('Relay Service')
         expect(typeof res.body.data.certDaysRemaining).toBe('number')
         expect(res.body.data.certDaysRemaining).toBeGreaterThan(0)
@@ -174,10 +174,9 @@ describe('admin https routes', () => {
     })
 
     test('SECURITY: handler never references private key filenames in its output path', () => {
-      // Read the source file and assert the handler doesn't reference any .key
-      // or allow dynamic filename construction via req.params/query
+      // 下载逻辑由 caCertFile 统一持有（管理端与公开端共用），安全不变量在该模块上断言。
       const source = fs.readFileSync(
-        path.join(__dirname, '..', 'src/routes/admin/https.js'),
+        path.join(__dirname, '..', 'src/utils/caCertFile.js'),
         'utf8'
       )
       // No .key file reads in the download handler
@@ -187,6 +186,13 @@ describe('admin https routes', () => {
       // req.params and req.query must not flow into fs.readFile/readFileSync or path.join
       expect(source).not.toMatch(/path\.join\([^)]*req\.(params|query|body)/)
       expect(source).not.toMatch(/readFileSync\([^)]*req\.(params|query|body)/)
+
+      // 两个入口都必须走同一份检查，不得各自另写下载逻辑
+      for (const entry of ['src/routes/admin/https.js', 'src/routes/web.js']) {
+        const routeSource = fs.readFileSync(path.join(__dirname, '..', entry), 'utf8')
+        expect(routeSource).toMatch(/sendCaCert/)
+        expect(routeSource).not.toMatch(/['"][^'"]*\.key['"]/)
+      }
     })
   })
 })

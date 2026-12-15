@@ -1238,6 +1238,52 @@ async function handleCodexModelCatalog(req, res) {
   }
 }
 
+// Desktop Fast-tier facade: exchange the bound account's current ChatGPT access token.
+router.get('/chatgpt-access-token', authenticateApiKey, async (req, res) => {
+  try {
+    const apiKeyData = req.apiKey || {}
+    if (!checkOpenAIPermissions(apiKeyData)) {
+      return res.status(403).json({ error: { message: 'OpenAI permission required' } })
+    }
+    const result = await getOpenAIAuthToken(apiKeyData, null, null, {})
+    if (!result.accessToken) {
+      return res.status(403).json({ error: { message: 'selected account type has no ChatGPT access token' } })
+    }
+    res.json({
+      access_token: result.accessToken,
+      account_id: result.accountId,
+      account_name: result.accountName
+    })
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: { message: error.message } })
+  }
+})
+
+// Desktop Fast facade: proxy the account's real ChatGPT codex rate limits.
+router.get('/chatgpt-rate-limits', authenticateApiKey, async (req, res) => {
+  try {
+    const apiKeyData = req.apiKey || {}
+    if (!checkOpenAIPermissions(apiKeyData)) {
+      return res.status(403).json({ error: { message: 'OpenAI permission required' } })
+    }
+    const result = await getOpenAIAuthToken(apiKeyData, null, null, {})
+    if (!result.accessToken) {
+      return res.status(403).json({ error: { message: 'selected account type has no ChatGPT access token' } })
+    }
+    const upstream = await fetch('https://chatgpt.com/backend-api/codex/usage', {
+      headers: {
+        Authorization: 'Bearer ' + result.accessToken,
+        'User-Agent': 'codex_cli_rs/0.171.0',
+        originator: 'codex_cli_rs'
+      }
+    })
+    const body = await upstream.text()
+    res.status(upstream.status).type('application/json').send(body)
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: { message: error.message } })
+  }
+})
+
 router.get('/codex/models', authenticateApiKey, handleCodexModelCatalog)
 router.get('/v1/codex/models', authenticateApiKey, handleCodexModelCatalog)
 

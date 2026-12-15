@@ -1,5 +1,43 @@
 <template>
   <div class="tutorial-section">
+    <!-- 适配版本 -->
+    <div
+      class="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-500/40 dark:bg-green-950/30 sm:mb-6 sm:p-4"
+    >
+      <h6 class="mb-2 font-medium text-green-800 dark:text-green-300">✅ 适配版本</h6>
+      <ul class="space-y-1 text-sm text-green-700 dark:text-green-300">
+        <li>
+          • <strong>Codex CLI：{{ verifiedVersions.cli }}</strong
+          >（{{ verifiedVersions.date }}
+          实测通过；下方配置模板兼容 0.162 及以上版本）
+        </li>
+        <li>
+          • <strong>Codex Desktop（macOS）：{{ verifiedVersions.desktop }}</strong
+          >（{{ verifiedVersions.desktopBuild }}；第 5 步 Shim 于
+          {{ verifiedVersions.date }} 在该版本实测通过，含 Fast 闪电标、模型选择器与原生生图）
+        </li>
+        <li>
+          • <strong>中转服务：{{ verifiedVersions.date }} 及之后版本</strong>（需包含
+          <code class="rounded bg-green-100 px-1 dark:bg-green-900"
+            >/openai/chatgpt-access-token</code
+          >
+          与
+          <code class="rounded bg-green-100 px-1 dark:bg-green-900"
+            >/openai/chatgpt-rate-limits</code
+          >
+          两个只读接口，第 5 步依赖它们）
+        </li>
+        <li>
+          • 其他版本未经实测：Desktop 更新后若出现模型加载卡住或启动异常，先重新下载第 5 步的两个
+          Shim 文件并重启 Desktop；仍异常则按第 5 步注意事项关闭 Shim 排查
+        </li>
+        <li>
+          • <strong>中转服务早于上述日期时不要启用第 5 步</strong>：缺少两个只读接口会使 Desktop
+          模型选择器卡在"正在加载模型…"；如已启用，请关闭 Shim 后重启 Desktop
+        </li>
+      </ul>
+    </div>
+
     <!-- 第一步：安装 Node.js -->
     <NodeInstallTutorial :platform="platform" :step-number="1" tool-name="Codex" />
 
@@ -395,13 +433,15 @@
           Codex Desktop（ChatGPT.app）通过中转服务使用 API Key 登录时，会隐藏闪电（Fast）开关，
           当前会话也不会暴露内置的
           <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">image_gen</code>
-          图像生成工具。下面的 Shim 会同时恢复这两项能力：让 Fast 开关重新出现，并让系统自带的
-          imagegen 技能直接调用原生图像工具，无需额外安装 Skill、配置 Python SDK 或改用 CLI/API
-          出图。开启 Fast 后，请求会携带
+          图像生成工具；26.12 及以上版本还可能把模型选择器卡在"正在加载模型…"。下面的 Shim
+          会同时恢复这三项：让闪电标重新出现、让模型选择器正常加载、让系统自带的 imagegen
+          技能直接调用原生图像工具，无需额外安装 Skill、配置 Python SDK 或改用 CLI/API 出图。开启
+          Fast 后，请求会携带
           <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">service_tier: "priority"</code
           >；原生生图会继续通过当前中转的
           <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">/openai/images/*</code>
-          接口转发。
+          接口转发。Shim 依赖中转服务提供的两个只读接口（见顶部"适配版本"），用于向 Desktop
+          提供账号身份与用量信息；不会改写你的提示词、模型输出或图片结果。
         </p>
         <div class="space-y-4">
           <div
@@ -411,11 +451,12 @@
             <p class="mb-3 text-sm text-yellow-700 dark:text-yellow-300">
               在终端中执行以下命令，创建 Shim 包装脚本和代理程序。它只代理 Desktop 的
               <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">app-server</code>
-              子进程：将 apikey 登录状态映射为 personalAccessToken 以恢复 Fast，同时从现有
+              子进程：将 apikey 登录状态映射为 ChatGPT 家族身份以恢复闪电标与模型选择器，从现有
               <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">auth.json</code>
-              读取 API Key，仅注入子进程环境，启用原生
-              <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">image_gen</code>。 普通
-              Codex CLI、用户提示词和图片结果不会被改写，本机也不会新增监听端口。
+              读取 API Key 仅注入子进程环境以启用原生
+              <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">image_gen</code>，
+              并把会话档位固定为 priority。普通 Codex CLI、用户提示词和图片结果不会被改写，
+              本机也不会新增监听端口。
             </p>
             <div class="tutorial-command-box">
               <div class="mb-2"># 创建目录并下载 Shim 脚本</div>
@@ -466,16 +507,17 @@
               日志出现
               <code class="rounded bg-green-100 px-1 dark:bg-green-900"
                 >native image_gen enabled provider=crs; model unchanged</code
-              >，以及
-              <code class="rounded bg-green-100 px-1 dark:bg-green-900"
-                >rewrote getAuthStatus ... for Fast UI</code
+              >、<code class="rounded bg-green-100 px-1 dark:bg-green-900"
+                >fast facade getAuthStatus ...</code
               >
-              或
+              与
               <code class="rounded bg-green-100 px-1 dark:bg-green-900"
-                >restored API-key account status ...</code
-              >，说明 Shim 已加载。随后在 Desktop
-              <strong>新建对话</strong>并直接输入“生成一张白底蓝色咖啡杯图片”，
-              应在会话内看到原生图片，而不是收到“改用 CLI/API 出图”的提示。
+                >restored account status ... kind=chatgpt</code
+              >，说明 Shim 已加载且身份映射生效；发送一条消息后还应看到
+              <code class="rounded bg-green-100 px-1 dark:bg-green-900"
+                >forced serviceTier=priority ...</code
+              >。随后在 Desktop <strong>新建对话</strong>并直接输入"生成一张白底蓝色咖啡杯图片"，
+              应在会话内看到原生图片，而不是收到"改用 CLI/API 出图"的提示；输入框旁应显示闪电标。
             </p>
             <p class="mt-2 text-xs text-green-600 dark:text-green-400">
               💡 图片默认保存在 <code>~/.codex/generated_images/</code>；修改 Shim、更新 API Key
@@ -493,7 +535,8 @@
                 >，再重启 Desktop。
               </li>
               <li>
-                • <strong>Desktop 更新后</strong>如果启动异常，先执行
+                • <strong>Desktop 更新后</strong>如果启动异常或模型选择器卡住，先重新下载上面两个
+                Shim 文件（覆盖旧版）并重启 Desktop；仍异常再执行
                 <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
                   >launchctl unsetenv CODEX_CLI_PATH</code
                 >
@@ -608,6 +651,34 @@
         </details>
 
         <details class="apple-accordion">
+          <summary class="apple-accordion__summary">Desktop 模型选择器卡在"正在加载模型…"</summary>
+          <div class="apple-accordion__content">
+            <ul class="list-inside list-disc space-y-1 text-sm">
+              <li>
+                确认 Shim 为 2026-12-15 或之后版本：重新执行第 5 步的两个
+                <code>curl</code> 下载命令覆盖旧文件，再完全退出并重启 Desktop
+              </li>
+              <li>
+                确认中转服务包含"适配版本"中列出的两个只读接口；旧版中转服务请关闭 Shim（<code
+                  >launchctl unsetenv CODEX_CLI_PATH</code
+                >
+                后重启 Desktop）
+              </li>
+              <li>
+                若自行配置过
+                <code>model_catalog_json</code>
+                自定义模型目录，目录中必须包含当前选中的模型；缺条目时Desktop 会解析不到模型，可从
+                bundled CLI 或官方目录补齐对应条目
+              </li>
+              <li>
+                仍异常时执行 <code>launchctl unsetenv CODEX_CLI_PATH</code> 并重启 Desktop
+                恢复原生行为
+              </li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="apple-accordion">
           <summary class="apple-accordion__summary">Codex 没有走中转服务</summary>
           <div class="apple-accordion__content">
             <p class="mb-2">请检查以下配置项：</p>
@@ -652,6 +723,14 @@ const props = defineProps({
     validator: (value) => ['windows', 'macos', 'linux'].includes(value)
   }
 })
+
+// 实测通过的客户端版本；更新 Shim 或配置模板后需重新实测并更新此处
+const verifiedVersions = {
+  cli: '0.171.0',
+  desktop: '26.1209.41427',
+  desktopBuild: '2026-12-09 构建，内置 app-server 0.171.0 / 后台服务 0.174.0',
+  date: '2026-12-15'
+}
 
 const { openaiBaseUrl, ipv6OpenaiBaseUrl } = useTutorialUrls()
 

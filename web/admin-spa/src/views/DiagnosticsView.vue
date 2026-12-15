@@ -4,12 +4,13 @@
 
     <section class="dg-hero">
       <p class="dg-hero__eyebrow">接入自检</p>
-      <h1 class="dg-hero__title">先跑探测，再按症状定位。</h1>
+      <h1 class="dg-hero__title">五层链路，逐层判定。</h1>
       <p class="dg-hero__sub">
-        本页从<strong>你的浏览器</strong>直接探测中转，四项检查全部真实发起请求。
-        注意<strong>浏览器与客户端用的不是同一个信任源</strong>：浏览器认系统信任库，客户端认你指定的
-        CA 文件。
-        所以「HTTPS（仅浏览器侧）」不通过并不代表客户端接入失败。浏览器能通、客户端却报错时，按下面的分诊逐条判定。
+        自检按链路分五层：<strong
+          >L1 服务可达 → L2 密钥有效 → L3 协议路由 → L4 真实往返 → L5 客户端配置核对</strong
+        >。本页控制台从你的浏览器真实发起 L1–L3（不计费）； L4 会产生极少量配额消耗、L5
+        需要读本机文件，二者由下方<strong>一键自检脚本</strong>完成。 只跑 L1
+        就下"链路正常"结论是误报：密钥无效、路由错配、上游账号耗尽都发生在 L2 之后。
       </p>
     </section>
 
@@ -20,7 +21,7 @@
           <span class="dg-dot dg-dot--r" />
           <span class="dg-dot dg-dot--y" />
           <span class="dg-dot dg-dot--g" />
-          <span class="dg-console__title">relay probe</span>
+          <span class="dg-console__title">relay probe · L1-L3</span>
           <span class="dg-console__scheme">{{ pageScheme }}</span>
         </div>
 
@@ -35,6 +36,17 @@
             spellcheck="false"
             @keyup.enter="runAll"
           />
+          <label class="dg-target__label" for="dg-key">API 密钥</label>
+          <input
+            id="dg-key"
+            v-model="apiKey"
+            autocomplete="off"
+            class="dg-target__input"
+            placeholder="可选；填写后才能检 L2/L3"
+            spellcheck="false"
+            type="password"
+            @keyup.enter="runAll"
+          />
           <button class="dg-run" :disabled="running" type="button" @click="runAll">
             <span v-if="running" aria-hidden="true" class="dg-spin" />
             <svg v-else aria-hidden="true" fill="none" viewBox="0 0 18 18">
@@ -47,6 +59,19 @@
               />
             </svg>
             {{ running ? '探测中' : hasRun ? '重新自检' : '开始自检' }}
+          </button>
+        </div>
+
+        <div class="dg-tabs" style="padding: 12px 18px 0">
+          <button
+            v-for="t in protocols"
+            :key="t.key"
+            class="dg-tab"
+            :class="{ 'is-on': proto === t.key }"
+            type="button"
+            @click="proto = t.key"
+          >
+            {{ t.label }}
           </button>
         </div>
 
@@ -114,14 +139,111 @@
         </div>
       </div>
 
-      <!-- 交互分诊 -->
+      <!-- 一键自检脚本 -->
+      <div class="dg-section">
+        <h2>一键自检脚本 · L1–L5</h2>
+        <p class="dg-section__sub">
+          脚本把五层检查一次跑完，逐层打印 [PASS]/[FAIL]/[SKIP]
+          与处置提示。地址与密钥已按上方输入填好；
+          <strong>L4 会发起一次最小真实请求（约十几 token，计少量配额）</strong>，L5
+          只读本机配置不做修改。 在{{ shellName }}整段粘贴执行。
+        </p>
+        <div class="dg-tabs">
+          <button
+            v-for="t in platforms"
+            :key="t.key"
+            class="dg-tab"
+            :class="{ 'is-on': plat === t.key }"
+            type="button"
+            @click="plat = t.key"
+          >
+            {{ t.label }}
+          </button>
+        </div>
+        <div class="dg-panel">
+          <div class="dg-cmdrow">
+            <div class="dg-cmdrow__label">{{ scriptLabel }}</div>
+            <div class="dg-cmd">
+              <code>{{ selfCheckScript }}</code>
+              <button class="dg-copy" type="button" @click="copy(selfCheckScript, 'script')">
+                {{ copied === 'script' ? '已复制' : '复制' }}
+              </button>
+            </div>
+            <p class="dg-cmdrow__note">
+              判定口径：L1 健康 200；L2 key-info 返回 permissions（401/格式错即密钥问题）；L3
+              对应协议模型列表可达（Claude 以未带密钥 401 证明路由存在）；L4 收到真实响应首帧；L5
+              config.toml 的 base_url/wire_api 与 auth.json 密钥同上方输入一致（base_url 接受等价
+              IPv4-mapped IPv6 写法）。任何一层 FAIL 都会给出处置；全 PASS
+              仍报错时，按下方症状表与高级分诊继续。
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 症状定位 -->
+      <div class="dg-section">
+        <h2>症状 → 判定 → 处置</h2>
+        <p class="dg-section__sub">
+          脚本全 PASS 但客户端仍报错时，按下表逐条对照；每条都给了可执行的判定方式。
+        </p>
+
+        <div class="dg-cases">
+          <article
+            v-for="(c, i) in cases"
+            :key="c.id"
+            class="dg-case"
+            :class="{ 'is-open': openCase === c.id }"
+          >
+            <button class="dg-case__head" type="button" @click="toggle(c.id)">
+              <span class="dg-case__idx">{{ String(i + 1).padStart(2, '0') }}</span>
+              <span class="dg-case__symptom">{{ c.symptom }}</span>
+              <span aria-hidden="true" class="dg-case__chev">
+                <svg fill="none" viewBox="0 0 12 8">
+                  <path
+                    d="M1 1.5l5 5 5-5"
+                    stroke="currentColor"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="1.6"
+                  />
+                </svg>
+              </span>
+            </button>
+            <div v-show="openCase === c.id" class="dg-case__body">
+              <div class="dg-case__row">
+                <span class="dg-case__k">根因</span>
+                <p>{{ c.cause }}</p>
+              </div>
+              <div class="dg-case__row">
+                <span class="dg-case__k">判定</span>
+                <div class="dg-case__v">
+                  <p>{{ c.judge }}</p>
+                  <div v-if="c.cmd" class="dg-cmd">
+                    <code>{{ c.cmd }}</code>
+                    <button class="dg-copy" type="button" @click="copy(c.cmd, c.id)">
+                      {{ copied === c.id ? '已复制' : '复制' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="dg-case__row">
+                <span class="dg-case__k">处置</span>
+                <p>{{ c.fix }}</p>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <!-- 高级分诊 -->
       <div class="dg-section">
         <div class="dg-tri__top">
           <div>
-            <h2>交互分诊 · connect: bad file descriptor</h2>
+            <h2>高级分诊 · connect: bad file descriptor</h2>
             <p class="dg-section__sub">
-              这个报错有五类成因，<strong>其中一类在服务端，接口显示 en0 并不代表排除本机</strong
-              >。按顺序回答，每步都给了用来回答它的命令； 走到末端会给出成因、处置与要收集的证据。
+              仅当报错落在 TCP 建连阶段（bad file descriptor）且脚本 L1 也失败时才需要走这里。
+              这个报错有五类成因，<strong>其中一类在服务端，接口显示 en0 并不代表排除本机</strong>。
+              按顺序回答，每步都给了用来回答它的命令；走到末端会给出成因、处置与要收集的证据。
             </p>
           </div>
           <button
@@ -237,90 +359,6 @@
           </div>
         </div>
       </div>
-
-      <!-- 症状定位 -->
-      <div class="dg-section">
-        <h2>症状 → 判定 → 处置</h2>
-        <p class="dg-section__sub">
-          客户端报错但本页探测全绿时，问题一定在本机。按下表逐条对照，每条都给了可执行的判定方式。
-        </p>
-
-        <div class="dg-cases">
-          <article
-            v-for="(c, i) in cases"
-            :key="c.id"
-            class="dg-case"
-            :class="{ 'is-open': openCase === c.id }"
-          >
-            <button class="dg-case__head" type="button" @click="toggle(c.id)">
-              <span class="dg-case__idx">{{ String(i + 1).padStart(2, '0') }}</span>
-              <span class="dg-case__symptom">{{ c.symptom }}</span>
-              <span aria-hidden="true" class="dg-case__chev">
-                <svg fill="none" viewBox="0 0 12 8">
-                  <path
-                    d="M1 1.5l5 5 5-5"
-                    stroke="currentColor"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="1.6"
-                  />
-                </svg>
-              </span>
-            </button>
-            <div v-show="openCase === c.id" class="dg-case__body">
-              <div class="dg-case__row">
-                <span class="dg-case__k">根因</span>
-                <p>{{ c.cause }}</p>
-              </div>
-              <div class="dg-case__row">
-                <span class="dg-case__k">判定</span>
-                <div class="dg-case__v">
-                  <p>{{ c.judge }}</p>
-                  <div v-if="c.cmd" class="dg-cmd">
-                    <code>{{ c.cmd }}</code>
-                    <button class="dg-copy" type="button" @click="copy(c.cmd, c.id)">
-                      {{ copied === c.id ? '已复制' : '复制' }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div class="dg-case__row">
-                <span class="dg-case__k">处置</span>
-                <p>{{ c.fix }}</p>
-              </div>
-            </div>
-          </article>
-        </div>
-      </div>
-
-      <!-- 分平台命令 -->
-      <div class="dg-section">
-        <h2>本机判定命令</h2>
-        <div class="dg-tabs">
-          <button
-            v-for="t in platforms"
-            :key="t.key"
-            class="dg-tab"
-            :class="{ 'is-on': plat === t.key }"
-            type="button"
-            @click="plat = t.key"
-          >
-            {{ t.label }}
-          </button>
-        </div>
-        <div class="dg-panel">
-          <div v-for="(row, i) in currentCommands" :key="i" class="dg-cmdrow">
-            <div class="dg-cmdrow__label">{{ row.label }}</div>
-            <div class="dg-cmd">
-              <code>{{ row.cmd }}</code>
-              <button class="dg-copy" type="button" @click="copy(row.cmd, `p${i}`)">
-                {{ copied === `p${i}` ? '已复制' : '复制' }}
-              </button>
-            </div>
-            <p class="dg-cmdrow__note">{{ row.note }}</p>
-          </div>
-        </div>
-      </div>
     </section>
   </div>
 </template>
@@ -331,19 +369,44 @@ import PublicNav from '@/components/public/PublicNav.vue'
 
 const defaultTarget = `${window.location.hostname}${window.location.port ? ':' + window.location.port : ''}`
 const target = ref(defaultTarget)
+const apiKey = ref('')
+const proto = ref('codex')
 const pageScheme = computed(() => window.location.protocol.replace(':', '').toUpperCase())
 const running = ref(false)
 const hasRun = ref(false)
-const openCase = ref('ebadf')
+const openCase = ref('picker')
 const copied = ref('')
 const plat = ref('macos')
 let controllers = []
 let copyTimer = null
 
-const mk = (key, name, path, pending) => ({
+const host = computed(() =>
+  target.value
+    .trim()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+)
+const httpBase = computed(() => `http://${host.value}`)
+const keyInfo = ref(null)
+
+const protocols = [
+  { key: 'codex', label: 'Codex / OpenAI', perm: 'openai' },
+  { key: 'gemini', label: 'Gemini', perm: 'gemini' },
+  { key: 'claude', label: 'Claude', perm: 'claude' }
+]
+const platforms = [
+  { key: 'macos', label: 'macOS' },
+  { key: 'windows', label: 'Windows' },
+  { key: 'linux', label: 'Linux' }
+]
+const shellName = computed(() => (plat.value === 'windows' ? 'PowerShell' : '终端'))
+const scriptLabel = computed(
+  () => `五层自检 · ${protocols.find((p) => p.key === proto.value).label} · ${shellName.value}`
+)
+
+const mk = (key, name, pending) => ({
   key,
   name,
-  path,
   url: '',
   state: 'idle',
   ms: null,
@@ -353,20 +416,14 @@ const mk = (key, name, path, pending) => ({
 })
 
 const probes = ref([
-  mk('health', '服务可达', '/health', '尚未探测。返回 200 表示中转进程活着。'),
+  mk('health', 'L1 服务可达', '尚未探测。/health 返回 200 表示中转进程活着。'),
+  mk('key', 'L2 密钥有效', '尚未探测。填写密钥后，key-info 返回 permissions 才算密钥属于本中转。'),
   mk(
-    'tls',
-    'HTTPS（仅浏览器侧）',
-    '/health',
-    '尚未探测。用 https 再取一次。注意：本项只反映浏览器的系统信任库，不代表客户端能否接入。'
+    'route',
+    'L3 协议路由',
+    '尚未探测。按所选协议取模型列表；Claude 以未带密钥 401 证明路由存在。'
   ),
-  mk('ca', '根证书信息', '/web/https/ca-info', '尚未探测。读取公开根证书元数据与指纹。'),
-  mk(
-    'models',
-    '模型端点存在',
-    '/gemini/v1beta/models',
-    '尚未探测。不带密钥应返回 401，证明路由存在。'
-  )
+  mk('perm', 'L3 权限匹配', '尚未探测。key-info 的 permissions 必须包含所选协议。')
 ])
 
 const stateLabel = (s) =>
@@ -386,7 +443,7 @@ const abortAll = () => {
   controllers = []
 }
 
-const probe = async (p, url, judge) => {
+const probe = async (p, url, judge, opts = {}) => {
   p.url = url
   p.state = 'running'
   p.read = ''
@@ -397,7 +454,7 @@ const probe = async (p, url, judge) => {
   const timer = setTimeout(() => ac.abort(), 8000)
   const t0 = performance.now()
   try {
-    const resp = await fetch(url, { signal: ac.signal, cache: 'no-store' })
+    const resp = await fetch(url, { signal: ac.signal, cache: 'no-store', ...opts })
     p.ms = Math.round(performance.now() - t0)
     let body = null
     try {
@@ -411,36 +468,11 @@ const probe = async (p, url, judge) => {
     if (e.name === 'AbortError') {
       p.state = 'fail'
       p.read = '8 秒内没有响应，连接被丢弃或目标不可达。'
-      p.fix = '先确认地址与端口，再看下方「连接超时」一条。'
-    } else if (p.key === 'tls') {
-      // 普通 fetch 失败有两种可能：TLS/信任失败，或响应跨源不可读。
-      // 用 no-cors 再探一次：能拿到 opaque 响应说明握手与信任都没问题，只是内容读不到。
-      let opaqueOk = false
-      try {
-        const ac2 = new AbortController()
-        controllers.push(ac2)
-        const t2 = setTimeout(() => ac2.abort(), 6000)
-        await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: ac2.signal })
-        clearTimeout(t2)
-        opaqueOk = true
-      } catch {
-        opaqueOk = false
-      }
-      if (opaqueOk) {
-        p.state = 'warn'
-        p.read = 'TLS 握手与证书信任均正常，但响应跨源不可读，无法核对状态码。'
-        p.fix = '这不影响客户端接入。要确认状态码请用下方 curl 命令。'
-      } else {
-        p.state = 'info'
-        p.read =
-          '浏览器不信任该私有根证书——这是预期的。浏览器只认系统信任库，而客户端是用 CA 文件单独指定的，两者不是同一个信任源。'
-        p.fix =
-          '客户端能正常用就无需处理。要确认客户端侧，用 curl --cacert ca.crt 复核；只有希望浏览器也直接打开 https 管理页时，才需要把 ca.crt 导入系统信任库。'
-      }
+      p.fix = '先确认地址与端口；仍不通走下方高级分诊。'
     } else {
-      p.state = 'fail'
-      p.read = `浏览器未能完成请求（${e.message || 'network error'}）。`
-      p.fix = '若本页是 https 而目标是 http，浏览器会按混合内容直接拦截，这不代表服务不可用。'
+      p.state = 'warn'
+      p.read = `浏览器未能完成请求（${e.message || 'network error'}）。跨源或混合内容限制不代表服务故障。`
+      p.fix = '改用一键自检脚本在客户端本机复核同一层。'
     }
   } finally {
     clearTimeout(timer)
@@ -452,14 +484,9 @@ const runAll = async () => {
   abortAll()
   running.value = true
   hasRun.value = true
-  const host = target.value
-    .trim()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '')
-  const httpBase = `http://${host}`
-  const httpsBase = `https://${host}`
+  keyInfo.value = null
+  const base = httpBase.value
   const mixed = window.location.protocol === 'https:'
-
   const list = probes.value
   list.forEach((p) => {
     p.state = 'idle'
@@ -469,7 +496,7 @@ const runAll = async () => {
     p.url = ''
   })
 
-  await probe(list[0], `${httpBase}/health`, (resp, body, p) => {
+  await probe(list[0], `${base}/health`, (resp, body, p) => {
     if (resp.ok) {
       p.state = 'ok'
       p.read = `200 · 服务在线${body && body.version ? ' · version ' + body.version : ''}`
@@ -482,51 +509,119 @@ const runAll = async () => {
   if (mixed && list[0].state === 'fail') {
     list[0].state = 'warn'
     list[0].read = '本页以 https 打开，浏览器拦截了对 http 目标的请求（混合内容），非服务故障。'
-    list[0].fix = '改用 http 打开本页再跑，或直接看下一项 https 探测。'
+    list[0].fix = '改用 http 打开本页再跑，或用一键脚本复核。'
   }
 
-  await probe(list[1], `${httpsBase}/health`, (resp, _b, p) => {
-    if (resp.ok) {
-      p.state = 'ok'
-      p.read = '200 · TLS 握手成功且证书被本机信任。'
-    } else {
-      p.state = 'warn'
-      p.read = `TLS 通了但返回 HTTP ${resp.status}。`
-      p.fix = '握手正常说明证书没问题，状态码异常属服务端问题。'
-    }
-  })
+  const k = apiKey.value.trim()
+  if (!k) {
+    list[1].state = 'info'
+    list[1].read = '未填密钥，L2 跳过。只验可达性无法发现密钥类故障。'
+    list[1].fix = '填入管理页创建的密钥后重跑，或直接跑一键脚本。'
+    list[2].state = 'info'
+    list[2].read = '未填密钥，L3 仅能做无鉴权路由存在性检查。'
+    list[3].state = 'info'
+    list[3].read = '未填密钥，权限匹配跳过。'
+  } else {
+    await probe(
+      list[1],
+      `${base}/openai/key-info`,
+      (resp, body, p) => {
+        if (resp.ok && body && Array.isArray(body.permissions)) {
+          keyInfo.value = body
+          p.state = 'ok'
+          p.read = `200 · 密钥属于本中转 · permissions: ${body.permissions.join(', ')}`
+        } else if (resp.status === 401 || resp.status === 403) {
+          p.state = 'fail'
+          p.read = `${resp.status} · 密钥无效或不属于本中转。`
+          p.fix = '核对前缀完整、无多余空格；确认密钥取自当前这台中转（跨环境密钥不通用）。'
+        } else {
+          p.state = 'warn'
+          p.read = `HTTP ${resp.status}`
+          p.fix = 'key-info 端点异常，用一键脚本复核。'
+        }
+      },
+      { headers: { Authorization: `Bearer ${k}` } }
+    )
+  }
 
-  await probe(list[2], `${window.location.origin}/web/https/ca-info`, (resp, body, p) => {
-    if (resp.ok && body && body.enabled) {
-      p.state = 'ok'
-      p.read = `根证书有效 · 剩余 ${body.daysRemaining} 天 · 指纹 ${String(body.fingerprintSha256).slice(0, 23)}…`
-    } else if (resp.ok && body && body.enabled === false) {
-      p.state = 'warn'
-      p.read = '中转未启用 HTTPS，没有根证书可取。'
-      p.fix = '以 http 接入的客户端不需要证书。'
-    } else {
-      p.state = 'fail'
-      p.read = `HTTP ${resp.status}`
-      p.fix = '公开证书端点异常，联系中转维护者。'
-    }
-  })
+  const routeUrl =
+    proto.value === 'codex'
+      ? `${base}/openai/codex/models`
+      : proto.value === 'gemini'
+        ? `${base}/gemini/v1beta/models`
+        : `${base}/api/v1/messages`
+  if (proto.value === 'claude') {
+    await probe(
+      list[2],
+      routeUrl,
+      (resp, _b, p) => {
+        if (resp.status === 401 || resp.status === 403) {
+          p.state = 'ok'
+          p.read = `${resp.status} · 路由存在且鉴权生效（未带密钥，预期如此）。真实往返见脚本 L4。`
+        } else if (resp.status === 404) {
+          p.state = 'fail'
+          p.read = '404 · 该路径不存在。'
+          p.fix = '核对 base URL 协议前缀（Claude 为 /api）。'
+        } else {
+          p.state = 'warn'
+          p.read = `HTTP ${resp.status}`
+        }
+      },
+      { method: 'POST' }
+    )
+  } else if (k) {
+    await probe(
+      list[2],
+      routeUrl,
+      (resp, body, p) => {
+        const hasModels = body && (Array.isArray(body.models) || Array.isArray(body.data))
+        if (resp.ok && hasModels) {
+          p.state = 'ok'
+          p.read = `200 · 模型列表可达（${(body.models || body.data).length} 个条目）。`
+        } else if (resp.status === 401 || resp.status === 403) {
+          p.state = 'fail'
+          p.read = `${resp.status} · 路由在但密钥被拒。`
+          p.fix = '看 L2 结果；权限不足时管理页给密钥加对应协议权限。'
+        } else if (resp.status === 404) {
+          p.state = 'fail'
+          p.read = '404 · 该路径不存在。'
+          p.fix = '核对 base URL 协议前缀与版本段，不要多写斜杠。'
+        } else {
+          p.state = 'warn'
+          p.read = `HTTP ${resp.status}`
+        }
+      },
+      {
+        headers:
+          proto.value === 'gemini' ? { 'x-goog-api-key': k } : { Authorization: `Bearer ${k}` }
+      }
+    )
+  } else {
+    await probe(list[2], routeUrl, (resp, _b, p) => {
+      if (resp.status === 401 || resp.status === 403) {
+        p.state = 'ok'
+        p.read = `${resp.status} · 路由存在且鉴权生效（未带密钥，预期如此）。`
+      } else if (resp.status === 404) {
+        p.state = 'fail'
+        p.read = '404 · 该路径不存在。'
+        p.fix = '核对 base URL 协议前缀与版本段。'
+      } else {
+        p.state = 'warn'
+        p.read = `HTTP ${resp.status}`
+      }
+    })
+  }
 
-  await probe(list[3], `${window.location.origin}/gemini/v1beta/models`, (resp, _b, p) => {
-    if (resp.status === 401 || resp.status === 403) {
-      p.state = 'ok'
-      p.read = `${resp.status} · 路由存在且鉴权生效（未带密钥，预期如此）。`
-    } else if (resp.ok) {
-      p.state = 'warn'
-      p.read = '200 · 端点竟未要求鉴权，请提醒维护者核查。'
-    } else if (resp.status === 404) {
-      p.state = 'fail'
-      p.read = '404 · 该路径不存在。'
-      p.fix = '确认客户端 base URL 末尾是否多写了 /v1beta 或斜杠。'
-    } else {
-      p.state = 'warn'
-      p.read = `HTTP ${resp.status}`
-    }
-  })
+  if (k && keyInfo.value) {
+    const need = protocols.find((p) => p.key === proto.value).perm
+    const ok = keyInfo.value.permissions.includes(need)
+    list[3].state = ok ? 'ok' : 'fail'
+    list[3].read = ok
+      ? `permissions 包含 ${need}，与所选协议匹配。`
+      : `permissions 为 ${keyInfo.value.permissions.join(', ')}，缺少 ${need}。`
+    list[3].fix = ok ? '' : '管理页编辑该密钥，勾选对应协议权限后重跑。'
+    list[3].url = `${base}/openai/key-info`
+  }
 
   running.value = false
 }
@@ -537,60 +632,248 @@ const verdict = computed(() => {
     return {
       level: 'idle',
       tag: '待开始',
-      text: '填好目标地址后点「开始自检」，四项检查会依次真实发起。'
+      text: '填好目标地址（密钥可选）后点「开始自检」，L1–L3 会依次真实发起。'
     }
   }
   if (running.value) {
     return { level: 'idle', tag: '进行中', text: '正在依次探测，每项最长等待 8 秒。' }
   }
-  const tlsOk = l[1].state === 'ok'
-  const tlsBrowserOnly = l[1].state === 'info'
-  const httpOk = l[0].state === 'ok' || l[0].state === 'warn'
-  const caOk = l[2].state === 'ok'
-  const modelsOk = l[3].state === 'ok'
-
-  // 服务可达 + 根证书可取 + 模型路由在，就说明接入链路是好的。
-  // 浏览器不信任私有 CA 属预期，不能据此判定客户端接入失败。
-  if (httpOk && caOk && modelsOk) {
-    return {
-      level: 'ok',
-      tag: '链路正常',
-      text: tlsBrowserOnly
-        ? '服务可达、根证书可取、模型路由正常——接入链路没有问题。第二项显示浏览器不信任该私有 CA 是预期的：客户端用 CA 文件单独指定信任，与浏览器的系统信任库无关。若客户端仍报错，按下面第 01 条走分诊。'
-        : '服务可达、HTTPS 与证书信任、根证书、模型路由全部正常。若客户端仍报错，按下面第 01 条走分诊。'
-    }
-  }
-  if (httpOk && !caOk) {
-    return {
-      level: 'warn',
-      tag: '取不到根证书',
-      text: '服务可达但公开证书端点异常。客户端需要 ca.crt 才能走 https，先解决这一项。'
-    }
-  }
-  if (httpOk && !modelsOk) {
-    return {
-      level: 'warn',
-      tag: '模型路由异常',
-      text: '服务可达但模型端点不符合预期，核对客户端 base URL 的版本段与末尾斜杠。'
-    }
-  }
-  if (!httpOk && !tlsOk) {
+  const bad = l.find((p) => p.state === 'fail')
+  if (bad) {
     return {
       level: 'fail',
-      tag: '目标不可达',
-      text: '两种协议都取不到。先核对地址端口与本机网络，再看「连接超时」一条。'
+      tag: `${bad.name} 未通过`,
+      text: `${bad.read} ${bad.fix || ''}`
     }
   }
-  return { level: 'warn', tag: '部分异常', text: '有检查项未通过，展开对应项看处置建议。' }
+  const keySkipped = l[1].state === 'info'
+  if (keySkipped) {
+    return {
+      level: 'warn',
+      tag: '仅验可达与路由',
+      text: '未填密钥：密钥有效性、权限匹配未验证，不能下"接入正常"结论。填密钥重跑，或跑一键脚本完成 L2–L5。'
+    }
+  }
+  const warned = l.find((p) => p.state === 'warn')
+  if (warned) {
+    return {
+      level: 'warn',
+      tag: '部分受限',
+      text: `${warned.name}：${warned.read} ${warned.fix || ''} 其余层通过；L4/L5 请用一键脚本完成。`
+    }
+  }
+  return {
+    level: 'ok',
+    tag: 'L1–L3 通过',
+    text: '服务可达、密钥有效、协议路由与权限匹配均正常。真实往返（L4）与客户端配置核对（L5）请跑一键脚本；二者也通过后仍报错，按症状表对照。'
+  }
 })
 
-// ── 交互分诊：EBADF 的五类成因，含服务端一类；接口是 en0 不能排除任何一类 ──
-const triNodes = {
+// ── 一键自检脚本：L1–L5 ──
+const selfCheckScript = computed(() => {
+  const t = httpBase.value
+  const k = apiKey.value.trim() || '在此填入API密钥'
+  const p = proto.value
+  if (plat.value === 'windows') {
+    return [
+      `$T="${t}"; $K="${k}"; $P="${p}"`,
+      'function R($n,$ok,$msg){ if($ok){"[PASS] $n"}else{"[FAIL] $n -> $msg"} }',
+      'try { $h=(Invoke-WebRequest "$T/health" -UseBasicParsing -TimeoutSec 8).StatusCode } catch { $h=0 }',
+      'R "L1 服务可达" ($h -eq 200) "HTTP $h：核对地址端口与监听"',
+      'try { $ki=Invoke-RestMethod "$T/openai/key-info" -Headers @{Authorization="Bearer $K"} -TimeoutSec 8; $ok=$true } catch { $ok=$false }',
+      'R "L2 密钥有效" $ok "401/格式：核对前缀与所属环境"',
+      'if($ok){ R "L3 权限匹配" ($ki.permissions -contains $(if($P -eq "codex"){"openai"}else{$P})) "管理页给密钥加协议权限" }',
+      'if($P -eq "codex"){ $u="$T/openai/codex/models"; $hd=@{Authorization="Bearer $K"} }',
+      'elseif($P -eq "gemini"){ $u="$T/gemini/v1beta/models"; $hd=@{"x-goog-api-key"=$K} }',
+      'else { $u="$T/api/v1/messages"; $hd=@{} }',
+      'try { $m=Invoke-RestMethod $u -Headers $hd -TimeoutSec 8 -Method $(if($P -eq "claude"){"Post"}else{"Get"}); $rok=$true } catch { $rok=$false; $sc=$_.Exception.Response.StatusCode.value__ }',
+      'if($P -eq "claude"){ R "L3 协议路由" ($sc -in 401,403) "HTTP $sc：核对 /api 前缀" } else { R "L3 协议路由" $rok "HTTP $sc：核对前缀与版本段" }',
+      'if($P -eq "codex"){ $M=$m.models[0].slug; $body=@{model=$M;input=@(@{role="user";content=@(@{type="input_text";text="ping"})});max_output_tokens=16;stream=$true;store=$false} | ConvertTo-Json -Depth 6; $u4="$T/openai/responses" }',
+      'elseif($P -eq "gemini"){ $M=$m.data[0].id; $body=@{contents=@(@{parts=@(@{text="ping"})});generationConfig=@{maxOutputTokens=16}} | ConvertTo-Json -Depth 6; $u4="$T/gemini/v1beta/models/${M}:generateContent" }',
+      'else { $M="claude-opus-5-5"; $body=@{model=$M;max_tokens=16;messages=@(@{role="user";content="ping"})} | ConvertTo-Json -Depth 6; $u4="$T/api/v1/messages"; $hd=@{Authorization="Bearer $K";"anthropic-version"="2023-06-01"} }',
+      'try { $r=Invoke-WebRequest $u4 -Method Post -Headers $hd -ContentType "application/json" -Body $body -UseBasicParsing -TimeoutSec 40; $r4=$r.StatusCode -eq 200 } catch { $r4=$false }',
+      'R "L4 真实往返(计少量配额)" $r4 "上游拒绝/账号耗尽/模型不支持：看响应体报错"',
+      '$cf="$env:USERPROFILE\\.codex\\config.toml"; $af="$env:USERPROFILE\\.codex\\auth.json"',
+      'if(Test-Path $cf){ $raw=Get-Content $cf -Raw; $hp=$T -replace "^http://",""; $ipv4=$hp.Split(":")[0]; $port=$hp.Split(":")[1]; $map="http://[::ffff:$ipv4]:$port/openai"; R "L5 base_url 一致" ($raw.Contains("base_url = `"$T/openai`"") -or $raw.Contains("base_url = `"$map`"")) "config.toml base_url 应为 $T/openai（或等价 IPv4-mapped IPv6 写法）"; R "L5 wire_api" ($raw -match \'wire_api = "responses"\') "wire_api 应为 responses" } else { "[SKIP] L5 未找到 config.toml" }',
+      'if(Test-Path $af){ R "L5 auth.json 密钥一致" ((Get-Content $af -Raw) -match [regex]::Escape($K)) "auth.json 密钥与上方输入不一致" } else { "[SKIP] L5 未找到 auth.json" }'
+    ].join('\n')
+  }
+  const modelPick =
+    p === 'codex'
+      ? 'M=$(printf \'%s\' "$MB" | sed -n \'s/.*"slug":"\\([^"]*\\)".*/\\1/p\' | head -1)'
+      : p === 'gemini'
+        ? 'M=$(printf \'%s\' "$MB" | sed -n \'s/.*"id":"\\([^"]*\\)".*/\\1/p\' | head -1)'
+        : 'M=claude-opus-5-5'
+  const l4url =
+    p === 'codex'
+      ? '"$T/openai/responses"'
+      : p === 'gemini'
+        ? '"$T/gemini/v1beta/models/$M:generateContent"'
+        : '"$T/api/v1/messages"'
+  const l4body =
+    p === 'codex'
+      ? '\'{"model":"\'"$M"\'","input":[{"role":"user","content":[{"type":"input_text","text":"ping"}]}],"max_output_tokens":16,"stream":true,"store":false}\''
+      : p === 'gemini'
+        ? '\'{"contents":[{"parts":[{"text":"ping"}]}],"generationConfig":{"maxOutputTokens":16}}\''
+        : '\'{"model":"\'"$M"\'","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}\''
+  const l4head =
+    p === 'gemini'
+      ? '-H "x-goog-api-key: $K"'
+      : p === 'claude'
+        ? '-H "Authorization: Bearer $K" -H "anthropic-version: 2023-06-01"'
+        : '-H "Authorization: Bearer $K"'
+  const l3url =
+    p === 'codex'
+      ? '"$T/openai/codex/models"'
+      : p === 'gemini'
+        ? '"$T/gemini/v1beta/models"'
+        : '"$T/api/v1/messages"'
+  const l3head = p === 'gemini' ? '-H "x-goog-api-key: $K"' : '-H "Authorization: Bearer $K"'
+  return [
+    `T="${t}"; K="${k}"; P="${p}"`,
+    'pass(){ printf \'[PASS] %s\\n\' "$1"; }; fail(){ printf \'[FAIL] %s -> %s\\n\' "$1" "$2"; }; skip(){ printf \'[SKIP] %s\\n\' "$1"; }',
+    'c=$(curl -s -o /dev/null -w \'%{http_code}\' -m 8 "$T/health")',
+    '[ "$c" = 200 ] && pass "L1 服务可达 (200)" || fail "L1 服务可达" "HTTP $c：核对地址端口与监听"',
+    'KB=$(curl -s -m 8 -H "Authorization: Bearer $K" "$T/openai/key-info")',
+    'case "$KB" in *\'"permissions"\'*) pass "L2 密钥有效";; *) fail "L2 密钥有效" "401/格式：核对前缀与所属环境";; esac',
+    'NEED=$([ "$P" = codex ] && echo openai || echo "$P")',
+    'case "$KB" in *\'"permissions"\'*) case "$KB" in *\\"$NEED\\"*) pass "L3 权限匹配";; *) fail "L3 权限匹配" "管理页给密钥加协议权限";; esac;; *) skip "L3 权限匹配（L2 未过）";; esac',
+    `MB=$(curl -s -m 8 ${p === 'claude' ? '' : l3head} ${p === 'claude' ? '-X POST' : ''} ${l3url})`,
+    p === 'claude'
+      ? 'case "$MB" in *401*|*403*|*\'"error"\'*) pass "L3 协议路由（未带密钥 401，路由存在）";; *) fail "L3 协议路由" "核对 /api 前缀";; esac'
+      : 'case "$MB" in *\'"models"\'*|*\'"data"\'*) pass "L3 协议路由";; *) fail "L3 协议路由" "核对前缀与版本段";; esac',
+    modelPick,
+    `R4=$(curl -s -N -m 40 -X POST ${l4head} -H 'Content-Type: application/json' -d ${l4body} ${l4url} | head -c 300)`,
+    'case "$R4" in *response.created*|*candidates*|*\'"content"\'*|*message_start*) pass "L4 真实往返（计少量配额）";; *) fail "L4 真实往返" "上游拒绝/账号耗尽/模型不支持：$R4";; esac',
+    'CF=~/.codex/config.toml; AF=~/.codex/auth.json',
+    'HP=${T#http://}; IPV4=${HP%%:*}; PORT=${HP##*:}; MAP="http://[::ffff:$IPV4]:$PORT/openai"',
+    'if [ -f "$CF" ]; then { grep -qF "base_url = \\"$T/openai\\"" "$CF" || grep -qF "base_url = \\"$MAP\\"" "$CF"; } && pass "L5 base_url 一致" || fail "L5 base_url 一致" "config.toml base_url 应为 $T/openai（或等价 IPv4-mapped IPv6 写法）"; grep -q \'wire_api = "responses"\' "$CF" && pass "L5 wire_api=responses" || fail "L5 wire_api" "应为 responses"; else skip "L5 未找到 config.toml"; fi',
+    'if [ -f "$AF" ]; then grep -qF "$K" "$AF" && pass "L5 auth.json 密钥一致" || fail "L5 auth.json 密钥一致" "与上方输入不一致"; else skip "L5 未找到 auth.json"; fi',
+    'if command -v launchctl >/dev/null 2>&1; then SP=$(launchctl getenv CODEX_CLI_PATH); [ -n "$SP" ] && pass "L5 Desktop shim 已启用 ($SP)" || skip "L5 Desktop shim 未启用（CLI 用户忽略）"; fi'
+  ].join('\n')
+})
+
+// ── 症状表 ──
+const cases = computed(() => [
+  {
+    id: 'picker',
+    symptom: 'Codex Desktop 模型选择器卡在"正在加载模型…"',
+    cause:
+      '三类：Shim 为旧版（26.12 及以上 Desktop 需要 2026-12-15 版 Shim）；中转缺少 chatgpt-access-token / chatgpt-rate-limits 只读接口；自定义 model_catalog_json 目录缺当前选中模型条目。',
+    judge: '看 Shim 日志有无 fast facade / restored account status 行；再看教程"适配版本"。',
+    cmd: 'tail -n 50 ~/.codex/fast-shim/shim.log',
+    fix: '重新下载教程第 5 步两个 Shim 文件覆盖旧版并重启 Desktop；中转旧版则关闭 Shim（launchctl unsetenv CODEX_CLI_PATH 后重启）；自定义目录补齐选中模型条目。'
+  },
+  {
+    id: 'nofast',
+    symptom: 'Codex Desktop 输入框旁没有闪电（Fast）标',
+    cause:
+      'API Key 登录默认隐藏 Fast；需 Shim 把登录态映射为 ChatGPT 家族身份并提供真实账号 token/用量。中转缺只读接口或 Shim 旧版时映射不成立。',
+    judge:
+      'Shim 日志应有 restored getAuthStatus(includeToken) ... token=chatgpt 与 forced serviceTier=priority。',
+    cmd: 'grep -E "includeToken|serviceTier" ~/.codex/fast-shim/shim.log | tail -5',
+    fix: '按教程第 5 步更新 Shim 与确认中转版本；重启 Desktop 后新建对话查看。闪电为图标，勿用文本搜索验证。'
+  },
+  {
+    id: 'e401',
+    symptom: '报 401 Invalid API key / API key not found',
+    cause:
+      '密钥格式或归属不对。中继密钥带固定前缀，少了前缀会报格式错误；格式对但查不到，说明这把密钥不属于当前这台中转。',
+    judge:
+      '跑一键脚本 L2：key-info 200 即密钥属于本中转；401 即密钥问题。区分 format 与 not found 两种文案。',
+    cmd: `curl -s -o /dev/null -w '%{http_code}\\n' -H "Authorization: Bearer 你的密钥" ${httpBase.value}/openai/key-info`,
+    fix: '核对密钥前缀完整、无多余空格引号，并确认是从这台中转的管理页取的密钥。跨环境（开发/生产）的密钥不通用。'
+  },
+  {
+    id: 'e404',
+    symptom: '报 404 Route … not found，或模型名里出现被截断的怪字符串',
+    cause:
+      'base URL 拼接错了（多写版本段、末尾多斜杠），或在 zsh 里用了未加花括号的变量，$: 被当成修饰符吃掉了一段路径。',
+    judge: '跑一键脚本 L3/L5：路由与 base_url 核对一次完成；含变量拼接时把最终 URL 打印出来。',
+    cmd: `echo "${httpBase.value}/openai"`,
+    fix: 'base URL 只到协议+主机+端口+协议前缀为止，版本段由客户端自己拼；shell 变量一律写 ${VAR} 而不是 $VAR 紧接冒号。'
+  },
+  {
+    id: 'e402',
+    symptom: '报 402 / 上游账号耗尽 / model is not supported',
+    cause:
+      'L1–L3 全过但 L4 失败时的典型上游问题：账号池额度耗尽、所选模型不在该订阅支持列表、或请求形态不符（如 OpenAI responses 要求 stream）。',
+    judge: '跑一键脚本 L4 看响应体；再对照教程"模型选择"按订阅换模型。',
+    cmd: '',
+    fix: '按订阅换通用模型或 Codex 专属模型；responses 协议保持 stream=true；账号耗尽联系中转维护者补池。'
+  },
+  {
+    id: 'untrusted',
+    symptom: '报 certificate is not standards compliant / unknown authority / 证书不受信任',
+    cause: '本机没有把中转的私有根证书作为信任锚。私有 CA 不在系统预置列表里，必须显式提供。',
+    judge: '用 curl 带 --cacert 取一次；能通就说明只是信任配置缺失，不是服务故障。',
+    cmd: `curl --cacert ca.crt ${httpBase.value.replace('http://', 'https://')}/health`,
+    fix: '优先用客户端自带的 CA 参数只给这一个应用指定（如 NODE_EXTRA_CA_CERTS、REQUESTS_CA_BUNDLE），影响面最小；确有需要再导入系统信任库。证书从教程证书下载入口获取。'
+  },
+  {
+    id: 'x509',
+    symptom: '报 x509: SAN iPAddress contains IPv4-mapped IPv6 address',
+    cause:
+      '中转证书把 ::ffff:a.b.c.d 形式的地址写进了 SAN。Go 的 crypto/x509 会整张证书拒绝，握手都开始不了。这是服务端证书生成问题，与本机无关。',
+    judge: '看证书 SAN 里有没有 mapped 形式的地址。',
+    cmd: 'openssl x509 -in ca.crt -noout -ext subjectAltName',
+    fix: '升级到已修复的中转版本，由维护者重签服务器证书（根 CA 不变，客户端无需重新取证书）。'
+  },
+  {
+    id: 'timeout',
+    symptom: '连接超时 / i/o timeout，没有任何 HTTP 状态码',
+    cause: '目标端口未放行、服务未监听，或中间网络把该端口丢弃。与证书、密钥都无关。',
+    judge: '先测 TCP 连通性，再看服务健康（脚本 L1）。',
+    cmd: `nc -vz ${host.value.split(':')[0]} ${host.value.split(':')[1] || '28088'}`,
+    fix: 'TCP 不通就找网络/安全组侧放行；TCP 通但 HTTP 无响应，找中转维护者查进程与监听。'
+  },
+  {
+    id: 'ebadf',
+    symptom: '客户端反复报 connect: bad file descriptor，浏览器 / curl 却正常',
+    cause:
+      'TCP 建连阶段就失败，还没到 TLS 和鉴权，与证书、密钥、地址写法都无关。已知五类成因，其中一类在服务端：中转提前关闭空闲连接、隧道接管路由、网络过滤类系统扩展拦截该进程、进程文件描述符耗尽、二进制与本机环境不兼容。接口显示 en0 既不能排除本机几类，也不能排除服务端那一类。',
+    judge: '不要只看接口就下结论。走下方「高级分诊」按顺序判定。',
+    cmd: `route get ${host.value.split(':')[0]} | grep interface`,
+    fix: '按分诊结论处置：服务端提前关闭 → 升级中转；隧道接管 → VPN 侧为该应用加白；系统扩展拦截 → 在其控制台为该进程放行；fd 耗尽 → 提高上限；仍无解 → 收集 codesign 与系统版本报给维护者。'
+  },
+  {
+    id: 'tier',
+    symptom: '切换思考档位没有区别，或轻量任务跑了重模型',
+    cause:
+      '档位载体在不同协议下不一样：genai 走 thinkingConfig.thinkingLevel（大写），openai 走 reasoning_effort（小写）且模型名带后缀。中转若不消费该字段，档位就会塌成一档。',
+    judge: '抓一次上行报文，看档位字段是否存在、中转回给上游的模型名是否随档位变化。',
+    cmd: '',
+    fix: '中转侧按档位映射到对应变体；客户端侧显式绑定各档位模型，避免自动分档把轻量任务压到重模型上。'
+  }
+])
+
+const toggle = (id) => {
+  openCase.value = openCase.value === id ? '' : id
+}
+
+const copy = async (text, id) => {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    document.body.removeChild(ta)
+  }
+  copied.value = id
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => (copied.value = ''), 1800)
+}
+
+// ── 高级分诊：EBADF 的五类成因，含服务端一类 ──
+const triNodes = computed(() => ({
   n1: {
     short: 'curl 对照',
     q: '同一目标用 curl 能取到 200 吗？',
     why: '先把「系统级不可达」和「只有这个客户端不行」分开。curl 能通就说明网络与端口没问题，故障只发生在该进程上。',
-    cmds: ['curl -s -o /dev/null -w "%{http_code}\\n" http://43.110.32.63:28088/health'],
+    cmds: [`curl -s -o /dev/null -w "%{http_code}\\n" ${httpBase.value}/health`],
     hint: '在报错的那台机器上执行，不是在别的机器上。',
     opts: [
       { label: '能，返回 200', desc: '系统可达，继续区分服务端与客户端', next: 'nidle' },
@@ -602,7 +885,7 @@ const triNodes = {
     q: '报错是否出现在「连接建好后隔一会儿才用」的场景？',
     why: '服务端若在首字节到达前就掐掉空闲连接，客户端连接池里预建的连接会变成失效 fd，下次取用就报 bad file descriptor。这一类是服务端问题，与本机无关，先排掉它再查本机。',
     cmds: [
-      "node -e \"const n=require('net');const s=n.connect({host:'43.110.32.63',port:28088,family:4},()=>setTimeout(()=>s.write('GET /health HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n'),12000));let b='';s.on('data',d=>{b+=d;if(b.startsWith('HTTP')){console.log(b.split('\\r\\n')[0]);s.destroy()}});s.on('close',()=>{if(!b)console.log('CLOSED_NO_RESPONSE')});s.on('error',e=>console.log('ERR',e.code))\""
+      `node -e "const n=require('net');const s=n.connect({host:'${host.value.split(':')[0]}',port:${host.value.split(':')[1] || '28088'},family:4},()=>setTimeout(()=>s.write('GET /health HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n'),12000));let b='';s.on('data',d=>{b+=d;if(b.startsWith('HTTP')){console.log(b.split('\\r\\n')[0]);s.destroy()}});s.on('close',()=>{if(!b)console.log('CLOSED_NO_RESPONSE')});s.on('error',e=>console.log('ERR',e.code))"`
     ],
     hint: '建连后空闲 12 秒再发请求。拿到 HTTP/1.1 200 说明服务端正常；拿到 CLOSED_NO_RESPONSE 就是服务端把空闲连接掐了。',
     opts: [
@@ -614,7 +897,7 @@ const triNodes = {
     short: '接口归属',
     q: '目标 IP 走的是隧道接口还是物理网卡？',
     why: '隧道接管是最常见的一类，但不是唯一。这一步只用来分流，不能因为显示 en0 就判定与该类无关。',
-    cmds: ['route get 43.110.32.63 | grep -E "interface|gateway"'],
+    cmds: [`route get ${host.value.split(':')[0]} | grep -E "interface|gateway"`],
     hint: 'utun* / TUN / tap* / tailscale* / ppp* 属隧道；en0 / en* / eth* / ens* 属物理网卡。',
     opts: [
       { label: '隧道接口', desc: 'utun* / TUN / tailscale* 等', next: 'r:tunnel' },
@@ -657,18 +940,18 @@ const triNodes = {
       { label: '换网络仍报', desc: '指向本机上的该二进制', next: 'r:binary' }
     ]
   }
-}
+}))
 
-const triResults = {
+const triResults = computed(() => ({
   serveridle: {
     tone: 'fail',
     tag: '服务端问题',
     title: '服务端提前关闭了空闲连接',
     cause:
       '中转在同端口做 http/https 协议分流时，会给「还没发出首字节」的连接设等待上限。上限过短时，客户端连接池预建并空闲持有的连接会被服务端 destroy，客户端下次取用拿到的是已失效的描述符，于是报 connect/write 阶段的 bad file descriptor。本机配置没有任何问题。',
-    fix: '升级中转版本：首字节等待上限已放宽到 60 秒，超时关闭时会打日志（旧版本静默 destroy，日志里查不到）；分流用的两个下游 server 也补了 error / clientError 兜底，避免未捕获错误掀翻进程。升级后重启服务即可。',
+    fix: '升级中转版本：首字节等待上限已放宽到 60 秒，超时关闭时会打日志（旧版本静默 destroy，日志里查不到）；分流用的两个下游 server 也补了 error / clientError 兜底。升级后重启服务即可。',
     cmds: [
-      'curl -s -o /dev/null -w "%{http_code}\\n" http://43.110.32.63:28088/health',
+      `curl -s -o /dev/null -w "%{http_code}\\n" ${httpBase.value}/health`,
       'grep -o \'"msg":"[^"]*no first byte[^"]*"\' logs/claude-relay-*.log | tail -3'
     ],
     evidence:
@@ -681,7 +964,10 @@ const triResults = {
     cause:
       '此时还没到客户端差异的层面。端口未放行、服务未监听，或中间网络把该端口丢弃，都会让任何客户端都连不上。',
     fix: '先测 TCP 连通性，再看服务健康。TCP 不通找网络/安全组侧放行；TCP 通但 HTTP 无响应，找中转维护者查进程与监听。',
-    cmds: ['nc -vz 43.110.32.63 28088', 'curl -sv -m 10 http://43.110.32.63:28088/health'],
+    cmds: [
+      `nc -vz ${host.value.split(':')[0]} ${host.value.split(':')[1] || '28088'}`,
+      `curl -sv -m 10 ${httpBase.value}/health`
+    ],
     evidence: '把 nc 与 curl -sv 的完整输出、目标地址端口、所在网络一并保留。'
   },
   tunnel: {
@@ -692,7 +978,7 @@ const triResults = {
       '目标网段被路由进隧道接口，部分客户端运行时（尤其 Go 编译的二进制）在该隧道上建连失败，而 curl、Node 走同一条路正常。切换网络或 VPN 重连会让路由翻回去，这就是「反复」的来源。',
     fix: '在 VPN / 零信任客户端侧为该应用加白，放行其直连。不要自行改路由绕过隧道，那会绕过企业网络管控。换 IPv4-mapped IPv6 写法无效，运行时会归一回 IPv4。',
     cmds: [
-      'route get 43.110.32.63 | grep -E "interface|gateway"',
+      `route get ${host.value.split(':')[0]} | grep -E "interface|gateway"`,
       'ifconfig | grep -E "^utun|^tap|^tailscale"'
     ],
     evidence: '加白前后的 route get 输出各留一份，以及加白后是否立即恢复。'
@@ -744,14 +1030,14 @@ const triResults = {
     ],
     evidence: '系统版本、二进制签名与 entitlements、客户端版本、完整报错文本、以及四步排除的结论。'
   }
-}
+}))
 
 const triCurrent = ref('n1')
 const triPath = ref([])
 const triResultId = ref('')
-const triNode = computed(() => triNodes[triCurrent.value])
+const triNode = computed(() => triNodes.value[triCurrent.value])
 const triDone = computed(() => !!triResultId.value)
-const triResult = computed(() => triResults[triResultId.value] || { cmds: [] })
+const triResult = computed(() => triResults.value[triResultId.value] || { cmds: [] })
 const triProgress = computed(() =>
   triDone.value ? '100%' : `${Math.min(92, (triPath.value.length / 5) * 100)}%`
 )
@@ -770,9 +1056,9 @@ const triBack = () => {
   triResultId.value = ''
 }
 const triBackTo = (i) => {
-  const target = triPath.value[i]
+  const t = triPath.value[i]
   triPath.value = triPath.value.slice(0, i)
-  triCurrent.value = target.nodeId
+  triCurrent.value = t.nodeId
   triResultId.value = ''
 }
 const triReset = () => {
@@ -780,202 +1066,6 @@ const triReset = () => {
   triCurrent.value = 'n1'
   triResultId.value = ''
 }
-
-const cases = [
-  {
-    id: 'ebadf',
-    symptom: '客户端反复报 connect: bad file descriptor，浏览器 / curl 却正常',
-    cause:
-      '这是 TCP 建连阶段就失败，还没到 TLS 和鉴权，所以与证书、密钥、地址写法都无关。curl 能通说明系统网络可达，问题只发生在该客户端进程上。已知有五类成因，其中一类在服务端：中转提前关闭空闲连接、隧道接管路由、网络过滤类系统扩展拦截该进程、进程文件描述符耗尽、二进制与本机环境不兼容。接口显示 en0 既不能排除本机几类，也不能排除服务端那一类。',
-    judge:
-      '不要只看接口就下结论。用上方「交互分诊」按顺序走：先确认 curl 能通，再用空闲 12 秒探测排掉服务端提前关闭，然后才看接口归属、系统扩展与 fd 上限，最后换网络/换机二分。',
-    cmd: 'route get 43.110.32.63 | grep interface',
-    fix: '按分诊结论处置：服务端提前关闭 → 升级中转；隧道接管 → VPN 侧为该应用加白；系统扩展拦截 → 在其控制台为该进程放行；fd 耗尽 → 提高上限；仍无解 → 收集 codesign 与系统版本报给维护者。换成 IPv4-mapped IPv6 写法无效，运行时会归一回 IPv4；也不要自行改路由绕过隧道。'
-  },
-  {
-    id: 'x509',
-    symptom: '报 x509: SAN iPAddress contains IPv4-mapped IPv6 address',
-    cause:
-      '中转证书把 ::ffff:a.b.c.d 形式的地址写进了 SAN。Go 的 crypto/x509 会整张证书拒绝，握手都开始不了。这是服务端证书生成问题，与本机无关。',
-    judge: '看证书 SAN 里有没有 mapped 形式的地址。',
-    cmd: 'openssl x509 -in ca.crt -noout -ext subjectAltName',
-    fix: '升级到已修复的中转版本，删掉 data/certs/server.* 后重启重签（根 CA 不变，客户端无需重新取证书）。'
-  },
-  {
-    id: 'untrusted',
-    symptom: '报 certificate is not standards compliant / unknown authority / 证书不受信任',
-    cause: '本机没有把中转的私有根证书作为信任锚。私有 CA 不在系统预置列表里，必须显式提供。',
-    judge: '用 curl 带 --cacert 取一次；能通就说明只是信任配置缺失，不是服务故障。',
-    cmd: 'curl --cacert ca.crt https://43.110.32.63:28088/health',
-    fix: '优先用客户端自带的 CA 参数只给这一个应用指定（如 AGY_LLM_GATEWAY_CA_CERT、NODE_EXTRA_CA_CERTS、REQUESTS_CA_BUNDLE），影响面最小；确有需要再导入系统信任库。'
-  },
-  {
-    id: 'e401',
-    symptom: '报 401 Invalid API key / API key not found',
-    cause:
-      '密钥格式或归属不对。中继密钥带固定前缀，少了前缀会报格式错误；格式对但查不到，说明这把密钥不属于当前这台中转。',
-    judge: '区分两种文案：format 类是前缀/空格问题，not found 类是密钥与环境不匹配。',
-    cmd: 'curl -i https://43.110.32.63:28088/gemini/v1beta/models -H "x-goog-api-key: 你的密钥"',
-    fix: '核对密钥前缀完整、无多余空格引号，并确认是从这台中转的管理页取的密钥。跨环境（开发/生产）的密钥不通用。'
-  },
-  {
-    id: 'e404',
-    symptom: '报 404 Route … not found，或模型名里出现被截断的怪字符串',
-    cause:
-      'base URL 拼接错了（多写 /v1beta、末尾多斜杠），或在 zsh 里用了未加花括号的变量，$: 被当成修饰符吃掉了一段路径。',
-    judge: '把最终 URL 打印出来核对，尤其含变量拼接时。',
-    cmd: 'echo "$BASE/gemini/v1beta/models/${MODEL}:generateContent"',
-    fix: 'base URL 只到协议+主机+端口+协议前缀为止，版本段由客户端自己拼；shell 变量一律写 ${VAR} 而不是 $VAR 紧接冒号。'
-  },
-  {
-    id: 'timeout',
-    symptom: '连接超时 / i/o timeout，没有任何 HTTP 状态码',
-    cause: '目标端口未放行、服务未监听，或中间网络把该端口丢弃。与证书、密钥都无关。',
-    judge: '先测 TCP 连通性，再看服务健康。',
-    cmd: 'nc -vz 43.110.32.63 28088',
-    fix: 'TCP 不通就找网络/安全组侧放行；TCP 通但 HTTP 无响应，找中转维护者查进程与监听。'
-  },
-  {
-    id: 'tier',
-    symptom: '切换思考档位没有区别，或轻量任务跑了重模型',
-    cause:
-      '档位载体在不同协议下不一样：genai 走 generationConfig.thinkingConfig.thinkingLevel（大写），openai 走 reasoning_effort（小写）且模型名带后缀。中转若不消费该字段，档位就会塌成一档。',
-    judge: '抓一次上行报文，看档位字段是否存在、中转回给上游的模型名是否随档位变化。',
-    cmd: '',
-    fix: '中转侧按档位映射到对应变体；客户端侧显式绑定各档位模型，避免自动分档把轻量任务压到重模型上。'
-  }
-]
-
-const toggle = (id) => {
-  openCase.value = openCase.value === id ? '' : id
-}
-
-const copy = async (text, id) => {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    document.body.removeChild(ta)
-  }
-  copied.value = id
-  if (copyTimer) clearTimeout(copyTimer)
-  copyTimer = setTimeout(() => (copied.value = ''), 1800)
-}
-
-const platforms = [
-  { key: 'macos', label: 'macOS' },
-  { key: 'windows', label: 'Windows' },
-  { key: 'linux', label: 'Linux' }
-]
-
-const commands = {
-  macos: [
-    {
-      label: '目标走哪个接口',
-      cmd: 'route get 43.110.32.63 | grep -E "interface|gateway"',
-      note: 'utun* → 隧道接管，Go 类客户端易报 EBADF；en0 → 直连正常。'
-    },
-    {
-      label: 'TCP 是否可达',
-      cmd: 'nc -vz 43.110.32.63 28088',
-      note: 'succeeded 说明端口通，问题在更上层。'
-    },
-    {
-      label: 'HTTP 健康',
-      cmd: 'curl -s -o /dev/null -w "%{http_code}\\n" http://43.110.32.63:28088/health',
-      note: '200 即服务在线。'
-    },
-    {
-      label: 'HTTPS + 指定根证书',
-      cmd: 'curl -s -o /dev/null -w "%{http_code}\\n" --cacert ~/.antigravity-relay/relay-ca.crt https://43.110.32.63:28088/health',
-      note: '带 CA 能通、不带不通 → 只是信任配置缺失。'
-    },
-    {
-      label: '证书 SAN 与指纹',
-      cmd: 'openssl x509 -in ca.crt -noout -subject -dates -fingerprint -sha256',
-      note: 'SAN 不得含 ::ffff: 形式；指纹与证书页比对。'
-    },
-    {
-      label: '网络过滤类系统扩展',
-      cmd: 'systemextensionsctl list',
-      note: '有 activated enabled 的内容过滤/网络扩展时，它可能按进程拦截，路由是 en0 也照样拦。'
-    },
-    {
-      label: '文件描述符上限',
-      cmd: 'ulimit -n; launchctl limit maxfiles',
-      note: '低于 4096 先抬高再试；GUI 启动的应用继承 launchd 上限，与终端不同。'
-    },
-    {
-      label: '系统版本与二进制签名',
-      cmd: 'sw_vers; codesign -d --entitlements - /path/to/客户端二进制 2>&1 | head -30',
-      note: '前面都排除后仍复现，把这两项输出交给客户端维护者。'
-    },
-    {
-      label: '握手链里有几张证书',
-      cmd: 'echo | openssl s_client -connect 43.110.32.63:28088 -showcerts 2>/dev/null | grep -c "BEGIN CERTIFICATE"',
-      note: '通常为 2（服务器证书 + 根 CA），说明根证书本就公开可得。'
-    }
-  ],
-  windows: [
-    {
-      label: '目标走哪个接口',
-      cmd: 'Find-NetRoute -RemoteIPAddress 43.110.32.63 | Select-Object -First 1 InterfaceAlias,IPAddress',
-      note: 'InterfaceAlias 是 VPN/TAP 适配器时，等同 macOS 的 utun 情形。'
-    },
-    {
-      label: 'TCP 是否可达',
-      cmd: 'Test-NetConnection 43.110.32.63 -Port 28088',
-      note: 'TcpTestSucceeded 为 True 说明端口通。'
-    },
-    {
-      label: 'HTTP 健康',
-      cmd: '(Invoke-WebRequest http://43.110.32.63:28088/health -UseBasicParsing).StatusCode',
-      note: '200 即服务在线。'
-    },
-    {
-      label: '证书 SAN',
-      cmd: 'certutil -dump ca.crt | Select-String -Pattern "DNS|IP Address|NotAfter"',
-      note: '检查是否含 IPv4-mapped IPv6 形式。'
-    },
-    {
-      label: '路由表',
-      cmd: 'Get-NetRoute -AddressFamily IPv4 | Where-Object { $_.DestinationPrefix -like "43.*" }',
-      note: '看该网段被哪条路由、哪个适配器接管。'
-    }
-  ],
-  linux: [
-    {
-      label: '目标走哪个接口',
-      cmd: 'ip route get 43.110.32.63',
-      note: 'dev tun0 / tailscale0 等即隧道接管；dev eth0 / ens* 为直连。'
-    },
-    {
-      label: 'TCP 是否可达',
-      cmd: 'nc -vz 43.110.32.63 28088',
-      note: 'succeeded 说明端口通。'
-    },
-    {
-      label: 'HTTP 健康',
-      cmd: 'curl -s -o /dev/null -w "%{http_code}\\n" http://43.110.32.63:28088/health',
-      note: '200 即服务在线。'
-    },
-    {
-      label: 'HTTPS + 指定根证书',
-      cmd: 'curl -s -o /dev/null -w "%{http_code}\\n" --cacert ./ca.crt https://43.110.32.63:28088/health',
-      note: '带 CA 能通、不带不通 → 信任配置缺失。'
-    },
-    {
-      label: '证书 SAN 与指纹',
-      cmd: 'openssl x509 -in ca.crt -noout -subject -dates -fingerprint -sha256',
-      note: 'SAN 不得含 ::ffff: 形式。'
-    }
-  ]
-}
-const currentCommands = computed(() => commands[plat.value])
 
 onBeforeUnmount(() => {
   abortAll()

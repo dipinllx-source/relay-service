@@ -926,6 +926,18 @@
                                             formatTokenCount(stat.cacheReadTokens)
                                           }}</span>
                                         </div>
+                                        <div
+                                          class="flex items-center justify-between text-xs text-purple-600"
+                                          title="缓存命中率 = 缓存读取 / (输入 + 缓存创建 + 缓存读取)"
+                                        >
+                                          <span class="flex items-center">
+                                            <i class="fas fa-bullseye mr-1" />
+                                            缓存命中率:
+                                          </span>
+                                          <span class="font-medium">{{
+                                            calculateCacheHitRate(stat)
+                                          }}</span>
+                                        </div>
                                       </div>
                                     </div>
 
@@ -995,6 +1007,18 @@
                                                 0
                                               )
                                             )
+                                          }}</span
+                                        >
+                                      </span>
+                                      <span
+                                        class="text-gray-600 dark:text-gray-400"
+                                        title="缓存命中率 = 缓存读取 / (输入 + 缓存创建 + 缓存读取)"
+                                      >
+                                        缓存命中率:
+                                        <span
+                                          class="font-semibold text-gray-800 dark:text-gray-200"
+                                          >{{
+                                            calculateTotalCacheHitRate(apiKeyModelStats[key.id])
                                           }}</span
                                         >
                                       </span>
@@ -3129,6 +3153,21 @@ const calculateApiKeyModelPercentage = (value, stats) => {
   return Math.round((value / total) * 100)
 }
 
+// 缓存命中率 = 缓存读取 / (输入 + 缓存创建 + 缓存读取)；无输入时返回 —
+const calculateCacheHitRate = (stat) => {
+  const input =
+    (stat.inputTokens || 0) + (stat.cacheCreateTokens || 0) + (stat.cacheReadTokens || 0)
+  if (input === 0) return '—'
+  return `${(((stat.cacheReadTokens || 0) / input) * 100).toFixed(1)}%`
+}
+
+const calculateTotalCacheHitRate = (stats) => {
+  const sum = (k) => stats.reduce((s, x) => s + (x[k] || 0), 0)
+  const input = sum('inputTokens') + sum('cacheCreateTokens') + sum('cacheReadTokens')
+  if (input === 0) return '—'
+  return `${((sum('cacheReadTokens') / input) * 100).toFixed(1)}%`
+}
+
 // 计算单个模型费用
 const calculateModelCost = (stat) => {
   // 优先使用后端返回的费用数据
@@ -4389,6 +4428,7 @@ const exportToExcel = () => {
           modelStats[`${modelName}_Token`] = formatTokenCount(stats.totalTokens || 0)
           modelStats[`${modelName}_输入Token`] = formatTokenCount(stats.inputTokens || 0)
           modelStats[`${modelName}_输出Token`] = formatTokenCount(stats.outputTokens || 0)
+          modelStats[`${modelName}_缓存命中率`] = calculateCacheHitRate(stats)
         })
       }
 

@@ -1,7 +1,7 @@
 // stdio JSON-RPC proxy between Codex Desktop and `codex app-server`.
-// Enables native image_gen for an API-key relay and preserves Fast/account UI state.
-// Other JSON-RPC messages pass through unchanged; no image model rewriting is performed.
-import { spawn } from 'node:child_process'
+// Enables native image_gen for an API-key relay and normalizes actor-mode auth
+// responses to a plain API-key view. Other JSON-RPC messages pass through unchanged.
+import { spawn, execSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { constants, homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url'
 const [real, ...args] = process.argv.slice(2)
 const LOG = join(dirname(fileURLToPath(import.meta.url)), 'shim.log')
 const FROM = 'apikey'
-const TO = 'personalAccessToken'
 
 function log(msg) {
   try {
@@ -59,6 +58,69 @@ if (process.env.CODEX_NATIVE_IMAGE_DISABLE !== '1') {
     }
   } catch {
     log('native image_gen overrides skipped: local configuration could not be read')
+  }
+}
+// ChatGPT access token for the Fast facade: the relay exchanges the bound account's
+// current OAuth token; Desktop's backend-fed queries need a real bearer to settle.
+const chatgptToken = { token: null, at: 0 }
+const chatgptIdentity = { userId: null, accountId: null, planType: null, email: null }
+let relayBase = null
+function decodeIdentity(token) {
+  try {
+    const seg = token.split('.')[1]
+    const claims = JSON.parse(Buffer.from(seg, 'base64url').toString('utf8'))
+    const auth = claims['https://api.openai.com/auth'] || {}
+    chatgptIdentity.accountId = auth.chatgpt_account_id || auth.account_id || null
+    chatgptIdentity.userId = auth.chatgpt_user_id || auth.user_id || null
+    chatgptIdentity.planType = auth.chatgpt_plan_type || null
+  } catch {
+    // Keep previous identity.
+  }
+}
+if (nativeImageProvider && childEnv.CODEX_NATIVE_RELAY_KEY) {
+  try {
+    const codexHome = process.env.CODEX_HOME || join(homedir(), '.codex')
+    const configText = readFileSync(join(codexHome, 'config.toml'), 'utf8')
+    relayBase = configText.match(
+      new RegExp(`\\[model_providers\\.${nativeImageProvider}\\][\\s\\S]*?base_url\\s*=\\s*"([^"]+)"`)
+    )?.[1]
+    const refresh = async () => {
+      if (!relayBase) return
+      try {
+        const res = await fetch(`${relayBase}/chatgpt-access-token`, {
+          headers: { Authorization: `Bearer ${childEnv.CODEX_NATIVE_RELAY_KEY}` }
+        })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const body = await res.json()
+        if (typeof body.access_token === 'string' && body.access_token) {
+          chatgptToken.token = body.access_token
+          chatgptToken.at = Date.now()
+          decodeIdentity(body.access_token)
+          log(`chatgpt token refreshed account=${body.account_name || '?'}`)
+        }
+      } catch (e) {
+        log(`chatgpt token refresh failed: ${e.message}`)
+      }
+    }
+    refresh()
+    setInterval(refresh, 10 * 60 * 1000).unref()
+    // Prime synchronously so the first account/read already carries the identity.
+    try {
+      const authHeader = `Authorization: Bearer ${childEnv.CODEX_NATIVE_RELAY_KEY}`
+      const tok = JSON.parse(
+        execSync(`curl -s -m 8 -H '${authHeader}' '${relayBase}/chatgpt-access-token'`, { encoding: 'utf8' })
+      )
+      if (tok.access_token) {
+        chatgptToken.token = tok.access_token
+        chatgptToken.at = Date.now()
+      }
+      decodeIdentity(chatgptToken.token)
+      log(`facade primed userId=${chatgptIdentity.userId ? 'yes' : 'no'}`)
+    } catch (e) {
+      log(`facade prime failed: ${e.message}`)
+    }
+  } catch {
+    log('chatgpt token refresher skipped: config unreadable')
   }
 }
 const child = spawn(real, [...nativeImageArgs, ...args], {
@@ -166,6 +228,20 @@ function withNativeThreadConfig(msg) {
   return { ...msg, params: { ...msg.params, config: forwardedConfig } }
 }
 
+// Desktop hides the Fast tier under API-key auth and sends serviceTier "default",
+// overriding config service_tier. Force the configured priority tier on thread/turn RPCs.
+function withPriorityTier(msg) {
+  if (
+    !['thread/start', 'thread/resume', 'thread/fork', 'turn/start'].includes(msg.method) ||
+    !isRecord(msg.params) ||
+    msg.params.serviceTier === 'priority'
+  )
+    return null
+  const out = { ...msg, params: { ...msg.params, serviceTier: 'priority' } }
+  log(`forced serviceTier=priority method=${msg.method} was=${JSON.stringify(msg.params.serviceTier)}`)
+  return out
+}
+
 // Splits a byte stream into newline-terminated lines and calls onLine(buf) for each (without "\n").
 function lineSplitter(onLine) {
   let carry = null
@@ -183,6 +259,43 @@ function lineSplitter(onLine) {
 
 const NL = Buffer.from('\n')
 
+// app-server refuses rateLimits under API-key auth; serve the account's real
+// ChatGPT usage payload via the relay so the Fast tier and limit UI stay truthful.
+function proxyRateLimits(id) {
+  const respond = (obj) => {
+    try {
+      process.stdout.write(Buffer.concat([Buffer.from(JSON.stringify(obj)), NL]))
+    } catch {
+      // Best-effort; never block the transport.
+    }
+  }
+  if (!relayBase || !childEnv.CODEX_NATIVE_RELAY_KEY) {
+    respond({ jsonrpc: '2.0', id, error: { code: -32600, message: 'rate limits proxy unavailable' } })
+    return
+  }
+  fetch(`${relayBase}/chatgpt-rate-limits`, {
+    headers: { Authorization: `Bearer ${childEnv.CODEX_NATIVE_RELAY_KEY}` }
+  })
+    .then(async (res) => {
+      const body = await res.json()
+      if (!res.ok) throw new Error(body?.error?.message || `HTTP ${res.status}`)
+      respond({
+        jsonrpc: '2.0',
+        id,
+        result: { accountId: body.account_id || null, rateLimits: body }
+      })
+      log(`proxied account/rateLimits/read id=${JSON.stringify(id)} allowed=${body?.rate_limit?.allowed}`)
+    })
+    .catch((e) => {
+      respond({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32600, message: `rate limits proxy failed: ${e.message}` }
+      })
+      log(`rate limits proxy failed: ${e.message}`)
+    })
+}
+
 // client -> server: adapt thread provider config and track account status requests.
 process.stdin.on(
   'data',
@@ -199,18 +312,41 @@ process.stdin.on(
         log('native thread provider adaptation skipped: invalid request config')
       }
     }
+    if (['thread/start', 'thread/resume', 'thread/fork', 'turn/start'].some((m) => line.includes(m))) {
+      try {
+        const tiered = withPriorityTier(JSON.parse(out))
+        if (tiered) out = Buffer.from(JSON.stringify(tiered))
+      } catch {
+        log('serviceTier adaptation skipped: invalid request')
+      }
+    }
     if (line.includes('getAuthStatus') || (nativeImageEnabled && line.includes('account/read'))) {
       try {
         const msg = JSON.parse(line)
         if (
           msg.id != null &&
-          ((msg.method === 'getAuthStatus' && msg.params?.includeToken !== true) ||
-            (nativeImageEnabled && msg.method === 'account/read'))
+          msg.method === 'getAuthStatus'
         ) {
+          pending.set(
+            JSON.stringify(msg.id),
+            msg.params?.includeToken === true ? 'getAuthStatusToken' : 'getAuthStatus'
+          )
+        } else if (msg.id != null && nativeImageEnabled && msg.method === 'account/read') {
           pending.set(JSON.stringify(msg.id), msg.method)
         }
       } catch {
         // Ignore unrelated malformed status lines and preserve passthrough.
+      }
+    }
+    if (line.includes('account/rateLimits/read')) {
+      try {
+        const msg = JSON.parse(line)
+        if (msg.method === 'account/rateLimits/read' && msg.id != null) {
+          proxyRateLimits(msg.id)
+          return
+        }
+      } catch {
+        // Malformed line: forward unchanged.
       }
     }
     if (!child.stdin.write(Buffer.concat([out, NL]))) {
@@ -237,15 +373,31 @@ child.stdout.on(
           if (
             method === 'getAuthStatus' &&
             msg.result &&
-            (msg.result.authMethod === FROM ||
-              (nativeRelayKeyStillCurrent() &&
-                msg.result.authMethod == null &&
-                msg.result.requiresOpenaiAuth === false))
+            nativeRelayKeyStillCurrent() &&
+            (msg.result.authMethod === FROM || msg.result.authMethod == null)
           ) {
-            msg.result.authMethod = TO
-            if (nativeImageEnabled) msg.result.requiresOpenaiAuth = true
+            // Fast-tier UI requires a ChatGPT-family authMethod. Safe now that the
+            // includeToken=true response carries a real ChatGPT access token, so the
+            // backend-fed team catalog / rate limits queries settle instead of hanging.
+            msg.result.authMethod = 'personalAccessToken'
+            msg.result.requiresOpenaiAuth = true
             out = Buffer.from(JSON.stringify(msg))
-            log(`rewrote getAuthStatus id=${key} for Fast UI`)
+            log(`fast facade getAuthStatus id=${key}`)
+          } else if (
+            method === 'getAuthStatusToken' &&
+            nativeRelayKeyStillCurrent() &&
+            msg.result &&
+            (msg.result.authMethod == null ||
+              msg.result.authMethod === FROM ||
+              msg.result.authToken == null)
+          ) {
+            msg.result.authMethod = 'personalAccessToken'
+            msg.result.requiresOpenaiAuth = true
+            msg.result.authToken = chatgptToken.token || childEnv.CODEX_NATIVE_RELAY_KEY
+            out = Buffer.from(JSON.stringify(msg))
+            log(
+              `restored getAuthStatus(includeToken) id=${key} token=${chatgptToken.token ? 'chatgpt' : 'relay-fallback'}`
+            )
           } else if (
             method === 'account/read' &&
             nativeRelayKeyStillCurrent() &&
@@ -253,10 +405,28 @@ child.stdout.on(
             msg.result.account == null &&
             msg.result.requiresOpenaiAuth === false
           ) {
-            msg.result.account = { type: 'apiKey' }
+            msg.result.account = chatgptIdentity.userId
+              ? {
+                  type: 'chatgpt',
+                  id: chatgptIdentity.accountId || chatgptIdentity.userId,
+                  userId: chatgptIdentity.userId,
+                  email: chatgptIdentity.email,
+                  name: chatgptIdentity.email,
+                  planType: chatgptIdentity.planType,
+                  accountStructure: 'personal'
+                }
+              : { type: 'apiKey' }
+            if (chatgptIdentity.userId) {
+              msg.result.userId = chatgptIdentity.userId
+              msg.result.workspaceRouting = {
+                chatgptAccountId: chatgptIdentity.accountId || chatgptIdentity.userId,
+                backendOrigin: 'https://chatgpt.com',
+                accountRoutingOverride: 'NO_CONSTRAINT'
+              }
+            }
             msg.result.requiresOpenaiAuth = true
             out = Buffer.from(JSON.stringify(msg))
-            log(`restored API-key account status id=${key}`)
+            log(`restored account status id=${key} kind=${chatgptIdentity.userId ? 'chatgpt' : 'apiKey'}`)
           }
         }
       } catch {

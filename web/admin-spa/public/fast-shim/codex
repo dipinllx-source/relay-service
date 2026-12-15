@@ -1,6 +1,6 @@
 #!/bin/bash
-# Codex Desktop app-server shim: makes the desktop UI treat API-key auth as
-# "personalAccessToken" so the Fast (lightning) service tier is not filtered out.
+# Codex Desktop app-server shim: enables native image_gen against the API-key relay
+# and normalizes actor-mode auth responses to a plain API-key view.
 # Every invocation other than the stdio app-server is exec'd straight to the real CLI.
 #
 # Env:

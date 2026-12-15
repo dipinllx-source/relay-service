@@ -13,7 +13,7 @@
         </li>
         <li>
           • <strong>Codex Desktop（macOS）：{{ verifiedVersions.desktop }}</strong
-          >（{{ verifiedVersions.desktopBuild }}；第 5 步 Shim 于
+          >（{{ verifiedVersions.desktopBuild }}；第 4 步 Shim 于
           {{ verifiedVersions.date }} 在该版本实测通过，含 Fast 闪电标、模型选择器与原生生图）
         </li>
         <li>
@@ -25,14 +25,14 @@
           <code class="rounded bg-green-100 px-1 dark:bg-green-900"
             >/openai/chatgpt-rate-limits</code
           >
-          两个只读接口，第 5 步依赖它们）
+          两个只读接口，第 4 步依赖它们）
         </li>
         <li>
-          • 其他版本未经实测：Desktop 更新后若出现模型加载卡住或启动异常，先重新下载第 5 步的两个
-          Shim 文件并重启 Desktop；仍异常则按第 5 步注意事项关闭 Shim 排查
+          • 其他版本未经实测：Desktop 更新后若出现模型加载卡住或启动异常，先重新下载第 4 步的两个
+          Shim 文件并重启 Desktop；仍异常则按第 4 步注意事项关闭 Shim 排查
         </li>
         <li>
-          • <strong>中转服务早于上述日期时不要启用第 5 步</strong>：缺少两个只读接口会使 Desktop
+          • <strong>中转服务早于上述日期时不要启用第 4 步</strong>：缺少两个只读接口会使 Desktop
           模型选择器卡在"正在加载模型…"；如已启用，请关闭 Shim 后重启 Desktop
         </li>
       </ul>
@@ -341,13 +341,17 @@
           class="tutorial-step-marker mr-2 flex h-6 w-6 items-center justify-center rounded-full bg-orange-500 text-xs font-bold text-white sm:mr-3 sm:h-8 sm:w-8 sm:text-sm"
           >4</span
         >
-        启动并使用 Codex
+        {{ platform === 'macos' ? '代理启动' : '启动并使用 Codex' }}
       </h4>
       <div
         class="rounded-xl border border-orange-100 bg-gradient-to-r from-orange-50 to-yellow-50 p-4 dark:border-orange-500/40 dark:from-orange-950/30 dark:to-yellow-950/30 sm:p-6"
       >
         <p class="mb-3 text-sm text-gray-700 dark:text-gray-300 sm:mb-4 sm:text-base">
-          配置完成后，进入项目目录即可使用 Codex：
+          {{
+            platform === 'macos'
+              ? '配置完成后，CLI 进入项目目录即可使用；macOS 建议同时启用下方 Desktop 代理（Shim），恢复闪电标、模型选择器与原生生图。'
+              : '配置完成后，进入项目目录即可使用 Codex：'
+          }}
         </p>
 
         <div class="space-y-4">
@@ -413,27 +417,22 @@
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- 第五步：Codex Desktop 开启 Fast 与原生生图（仅 macOS） -->
-    <div v-if="platform === 'macos'" id="tut-step-fast" class="mb-6 sm:mb-8">
-      <h4
-        class="mb-3 flex items-center text-lg font-semibold text-gray-800 dark:text-gray-300 sm:mb-4 sm:text-xl"
-      >
-        <span
-          class="tutorial-step-marker mr-2 flex h-6 w-6 items-center justify-center rounded-full bg-yellow-500 text-xs font-bold text-white sm:mr-3 sm:h-8 sm:w-8 sm:text-sm"
-          >5</span
-        >
-        Codex Desktop 开启 Fast 与原生生图
-      </h4>
       <div
-        class="rounded-xl border border-yellow-100 bg-gradient-to-r from-yellow-50 to-amber-50 p-4 dark:border-yellow-500/40 dark:from-yellow-950/30 dark:to-amber-950/30 sm:p-6"
+        v-if="platform === 'macos'"
+        class="mt-4 rounded-xl border border-yellow-100 bg-gradient-to-r from-yellow-50 to-amber-50 p-4 dark:border-yellow-500/40 dark:from-yellow-950/30 dark:to-amber-950/30 sm:p-6"
       >
+        <h5
+          class="mb-2 flex items-center text-base font-semibold text-gray-800 dark:text-gray-200 sm:mb-3 sm:text-lg"
+        >
+          <i class="fas fa-wand-magic-sparkles mr-2 text-yellow-600" />
+          Desktop 代理（Shim）
+        </h5>
         <p class="mb-4 text-sm text-gray-700 dark:text-gray-300 sm:text-base">
           Codex Desktop（ChatGPT.app）通过中转服务使用 API Key 登录时，会隐藏闪电（Fast）开关，
           当前会话也不会暴露内置的
           <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">image_gen</code>
-          图像生成工具；26.12 及以上版本还可能把模型选择器卡在"正在加载模型…"。下面的 Shim
+          图像生成工具；26.12 及以上版本还可能把模型选择器卡在"正在加载模型…"。Shim
           会同时恢复这三项：让闪电标重新出现、让模型选择器正常加载、让系统自带的 imagegen
           技能直接调用原生图像工具，无需额外安装 Skill、配置 Python SDK 或改用 CLI/API 出图。开启
           Fast 后，请求会携带
@@ -489,92 +488,91 @@
                 launchctl setenv CODEX_CLI_PATH ~/.codex/fast-shim/codex
               </div>
               <div class="mb-2 mt-2"># 完全退出 Codex Desktop（Cmd+Q），再重新打开</div>
-              <div class="mb-2 mt-2"># 在输入框旁边打开闪电开关</div>
+              <div class="mb-2 mt-2"># 重启后输入框旁出现闪电标，新建对话即可使用原生生图</div>
             </div>
           </div>
           <div
-            class="rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-500/40 dark:bg-green-950/30 sm:p-4"
+            class="rounded-lg border border-yellow-200 bg-yellow-50 p-3 dark:border-yellow-500/40 dark:bg-yellow-950/30 sm:p-4"
           >
-            <h6 class="mb-2 font-medium text-green-800 dark:text-green-300">
-              3. 验证 Fast 与原生生图
+            <h6 class="mb-2 font-medium text-yellow-800 dark:text-yellow-300">
+              3. 重启自动恢复（LaunchAgent，推荐）
             </h6>
+            <p class="mb-3 text-sm text-yellow-700 dark:text-yellow-300">
+              启用开关是登录会话级环境变量，<strong>重启电脑后会丢失</strong>（表现为闪电标与原生生图消失）。
+              安装下面的 LaunchAgent 后每次登录自动恢复开关；带失败开放守卫：shim
+              文件不存在时不会设置变量。在终端整段粘贴执行：
+            </p>
             <div class="tutorial-command-box">
-              <div class="whitespace-nowrap text-gray-300">
-                tail -n 50 ~/.codex/fast-shim/shim.log
+              <div
+                v-for="(line, index) in launchAgentLines"
+                :key="`la-${index}`"
+                class="whitespace-nowrap text-gray-300"
+              >
+                {{ line }}
               </div>
             </div>
-            <p class="mt-2 text-sm text-green-700 dark:text-green-300">
-              日志出现
-              <code class="rounded bg-green-100 px-1 dark:bg-green-900"
-                >native image_gen enabled provider=crs; model unchanged</code
-              >、<code class="rounded bg-green-100 px-1 dark:bg-green-900"
-                >fast facade getAuthStatus ...</code
-              >
-              与
-              <code class="rounded bg-green-100 px-1 dark:bg-green-900"
-                >restored account status ... kind=chatgpt</code
-              >，说明 Shim 已加载且身份映射生效；发送一条消息后还应看到
-              <code class="rounded bg-green-100 px-1 dark:bg-green-900"
-                >forced serviceTier=priority ...</code
-              >。随后在 Desktop <strong>新建对话</strong>并直接输入"生成一张白底蓝色咖啡杯图片"，
-              应在会话内看到原生图片，而不是收到"改用 CLI/API 出图"的提示；输入框旁应显示闪电标。
-            </p>
-            <p class="mt-2 text-xs text-green-600 dark:text-green-400">
-              💡 图片默认保存在 <code>~/.codex/generated_images/</code>；修改 Shim、更新 API Key
-              或重新登录后，都需要完全退出并重启 Desktop。
-            </p>
-          </div>
-          <div
-            class="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-500/40 dark:bg-blue-950/30 sm:p-4"
-          >
-            <h6 class="mb-2 font-medium text-blue-800 dark:text-blue-300">注意事项</h6>
-            <ul class="space-y-1 text-sm text-blue-700 dark:text-blue-300">
-              <li>
-                • <strong>重启电脑后需要重新执行</strong>
-                <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">launchctl setenv</code
-                >，再重启 Desktop。
-              </li>
-              <li>
-                • <strong>Desktop 更新后</strong>如果启动异常或模型选择器卡住，先重新下载上面两个
-                Shim 文件（覆盖旧版）并重启 Desktop；仍异常再执行
-                <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
-                  >launchctl unsetenv CODEX_CLI_PATH</code
-                >
-                关闭 Shim 排查。
-              </li>
-              <li>
-                • <strong>只关闭原生生图、保留 Fast：</strong>执行
-                <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
-                  >launchctl setenv CODEX_NATIVE_IMAGE_DISABLE 1</code
-                >
-                后重启 Desktop；恢复时执行
-                <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
-                  >launchctl unsetenv CODEX_NATIVE_IMAGE_DISABLE</code
-                >，然后再次重启 Desktop。
-              </li>
-              <li>
-                • <strong>关闭整个 Shim：</strong>
-                <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
-                  >launchctl unsetenv CODEX_CLI_PATH</code
-                >
-                并重启 Desktop。
-              </li>
-              <li>
-                • <strong>图像模型：</strong>Codex 当前内置工具固定使用
-                <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">gpt-image-2</code>
-                ，不能在对话中切换为其他图片模型。
-              </li>
-              <li>
-                • <strong>账号要求：</strong>中转账号池必须有可用的 ChatGPT OAuth OpenAI
-                账号；仅配置 openai-responses 类型账号无法生图。
-              </li>
-              <li>
-                • <strong>计费：</strong>Fast 按 priority
-                档位计费；图片生成和编辑按图片模型单独计费。
-              </li>
-            </ul>
           </div>
         </div>
+      </div>
+
+      <div
+        v-if="platform === 'macos'"
+        class="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-500/40 dark:bg-blue-950/30 sm:p-4"
+      >
+        <h6 class="mb-2 font-medium text-blue-800 dark:text-blue-300">注意事项</h6>
+        <ul class="space-y-1 text-sm text-blue-700 dark:text-blue-300">
+          <li>
+            • <strong>重启电脑后</strong>：已装 LaunchAgent 的会在登录时自动恢复开关，重启 Desktop
+            即可；未装的需重新执行上面的启用命令，再重启 Desktop。
+          </li>
+          <li>
+            • <strong>Desktop 更新后</strong>如果启动异常或模型选择器卡住，先重新下载上面两个 Shim
+            文件（覆盖旧版）并重启 Desktop；仍异常再执行
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >launchctl unsetenv CODEX_CLI_PATH</code
+            >
+            关闭 Shim。
+          </li>
+          <li>
+            • <strong>只关闭原生生图、保留 Fast：</strong>执行
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >launchctl setenv CODEX_NATIVE_IMAGE_DISABLE 1</code
+            >
+            后重启 Desktop；恢复时执行
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >launchctl unsetenv CODEX_NATIVE_IMAGE_DISABLE</code
+            >，然后再次重启 Desktop。
+          </li>
+          <li>
+            • <strong>关闭整个 Shim：</strong>
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >launchctl unsetenv CODEX_CLI_PATH</code
+            >
+            并重启 Desktop；已装 LaunchAgent 时需先
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >launchctl bootout gui/$(id -u)/local.codex.fast-shim</code
+            >
+            并删除 plist 文件，否则下次登录会恢复开关。
+          </li>
+          <li>
+            • <strong>生效时机：</strong>修改 Shim、更新 API Key 或重新登录后，都需要完全退出并重启
+            Desktop；生图请在重启后新建对话。
+          </li>
+          <li>
+            • <strong>图像模型与保存位置：</strong>内置工具固定使用
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">gpt-image-2</code>
+            ，不能切换其他图片模型；图片默认保存在
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">~/.codex/generated_images/</code
+            >。
+          </li>
+          <li>
+            • <strong>账号要求：</strong>中转账号池必须有可用的 ChatGPT OAuth OpenAI 账号；仅配置
+            openai-responses 类型账号无法生图。
+          </li>
+          <li>
+            • <strong>计费：</strong>Fast 按 priority 档位计费；图片生成和编辑按图片模型单独计费。
+          </li>
+        </ul>
       </div>
     </div>
 
@@ -636,16 +634,12 @@
             <ul class="list-inside list-disc space-y-1 text-sm">
               <li>确认系统选择为 macOS，并已完成上面的 Shim 安装和 Desktop 重启</li>
               <li>
-                执行 <code>tail -n 50 ~/.codex/fast-shim/shim.log</code>，确认存在
-                <code>nativeImageOverrides=true</code> 和
-                <code>native thread provider adapted</code>
+                执行 <code>launchctl getenv CODEX_CLI_PATH</code>，应输出
+                <code>~/.codex/fast-shim/codex</code>
+                对应路径；为空说明开关未生效，重新执行启用命令并重启 Desktop
               </li>
               <li>请在重启后新建对话，旧会话不会自动刷新工具列表</li>
               <li>确认当前模型支持图片输入，并且中转账号池有可用的 ChatGPT OAuth OpenAI 账号</li>
-              <li>
-                Codex 的 code mode 会把工具显示为 <code>image_gen__imagegen</code>，中转日志的
-                <code>additional_tools</code> 命名空间列表里看不到 image_gen 属正常现象
-              </li>
             </ul>
           </div>
         </details>
@@ -655,7 +649,7 @@
           <div class="apple-accordion__content">
             <ul class="list-inside list-disc space-y-1 text-sm">
               <li>
-                确认 Shim 为 2026-12-15 或之后版本：重新执行第 5 步的两个
+                确认 Shim 为 2026-12-15 或之后版本：重新执行第 4 步的两个
                 <code>curl</code> 下载命令覆盖旧文件，再完全退出并重启 Desktop
               </li>
               <li>
@@ -739,6 +733,25 @@ const { openaiBaseUrl, ipv6OpenaiBaseUrl } = useTutorialUrls()
 const fastShimBase = `${window.location.origin}${import.meta.env.BASE_URL}fast-shim`
 const fastShimCodexUrl = `${fastShimBase}/codex`
 const fastShimProxyUrl = `${fastShimBase}/proxy.mjs`
+
+// 重启保活：登录时恢复 CODEX_CLI_PATH；守卫保证 shim 缺失时不设置变量
+const launchAgentLines = [
+  'mkdir -p ~/Library/LaunchAgents',
+  'cat > ~/Library/LaunchAgents/local.codex.fast-shim.plist <<EOF',
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+  '<plist version="1.0"><dict>',
+  '  <key>Label</key><string>local.codex.fast-shim</string>',
+  '  <key>RunAtLoad</key><true/>',
+  '  <key>ProgramArguments</key><array>',
+  '    <string>/bin/bash</string><string>-c</string>',
+  '    <string>[ -x "$HOME/.codex/fast-shim/codex" ] &amp;&amp; /bin/launchctl setenv CODEX_CLI_PATH "$HOME/.codex/fast-shim/codex" || true</string>',
+  '  </array>',
+  '</dict></plist>',
+  'EOF',
+  'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.codex.fast-shim.plist',
+  'launchctl getenv CODEX_CLI_PATH'
+]
 
 const relayModels = useRelayModels()
 const codexModel = computed(

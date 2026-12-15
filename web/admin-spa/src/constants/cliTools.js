@@ -40,10 +40,23 @@ export const cliToolSteps = {
     { id: 'tut-step-node', label: '安装 Node.js', icon: 'fab fa-node-js', group: 'steps' },
     { id: 'tut-step-install', label: '安装 Codex CLI', icon: 'fas fa-download', group: 'steps' },
     { id: 'tut-step-config', label: '配置 Codex', icon: 'fas fa-cog', group: 'steps' },
-    { id: 'tut-step-usage', label: '启动并使用', icon: 'fas fa-play', group: 'steps' },
     {
-      id: 'tut-step-fast',
-      label: 'Fast 与原生生图',
+      id: 'tut-step-usage',
+      label: '启动并使用',
+      icon: 'fas fa-play',
+      group: 'steps',
+      platform: 'windows'
+    },
+    {
+      id: 'tut-step-usage',
+      label: '启动并使用',
+      icon: 'fas fa-play',
+      group: 'steps',
+      platform: 'linux'
+    },
+    {
+      id: 'tut-step-usage',
+      label: '代理启动',
       icon: 'fas fa-wand-magic-sparkles',
       group: 'steps',
       platform: 'macos'

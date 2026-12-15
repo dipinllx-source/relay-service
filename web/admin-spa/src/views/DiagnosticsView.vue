@@ -762,7 +762,7 @@ const cases = computed(() => [
       '三类：Shim 为旧版（26.12 及以上 Desktop 需要 2026-12-15 版 Shim）；中转缺少 chatgpt-access-token / chatgpt-rate-limits 只读接口；自定义 model_catalog_json 目录缺当前选中模型条目。',
     judge: '看 Shim 日志有无 fast facade / restored account status 行；再看教程"适配版本"。',
     cmd: 'tail -n 50 ~/.codex/fast-shim/shim.log',
-    fix: '重新下载教程第 5 步两个 Shim 文件覆盖旧版并重启 Desktop；中转旧版则关闭 Shim（launchctl unsetenv CODEX_CLI_PATH 后重启）；自定义目录补齐选中模型条目。'
+    fix: '重新下载教程第 4 步两个 Shim 文件覆盖旧版并重启 Desktop；中转旧版则关闭 Shim（launchctl unsetenv CODEX_CLI_PATH 后重启）；自定义目录补齐选中模型条目。'
   },
   {
     id: 'nofast',
@@ -772,7 +772,7 @@ const cases = computed(() => [
     judge:
       'Shim 日志应有 restored getAuthStatus(includeToken) ... token=chatgpt 与 forced serviceTier=priority。',
     cmd: 'grep -E "includeToken|serviceTier" ~/.codex/fast-shim/shim.log | tail -5',
-    fix: '按教程第 5 步更新 Shim 与确认中转版本；重启 Desktop 后新建对话查看。闪电为图标，勿用文本搜索验证。'
+    fix: '按教程第 4 步更新 Shim 与确认中转版本；重启 Desktop 后新建对话查看。闪电为图标，勿用文本搜索验证。'
   },
   {
     id: 'e401',

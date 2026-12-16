@@ -110,6 +110,106 @@ async function updateRateLimitCounters(
   return { totalTokens, totalCost, ratedCost }
 }
 
+/**
+ * 构造与 HTTP 中间件同口径的 rateLimitInfo，供非 Express 链路（WebSocket）复用。
+ * 窗口键名、过期重置语义与 middleware/auth.js 保持一致；这里只做计数准备，
+ * 是否超限由 checkRateLimitExceeded 判定，调用方决定如何拒绝。
+ * 无窗口限流配置时返回 null（updateRateLimitCounters 对 null 直接短路）。
+ */
+async function buildRateLimitInfo(apiKeyData) {
+  const rateLimitWindow = apiKeyData?.rateLimitWindow || 0
+  const rateLimitRequests = apiKeyData?.rateLimitRequests || 0
+  const rateLimitCost = apiKeyData?.rateLimitCost || 0
+  const tokenLimit = parseInt(apiKeyData?.tokenLimit) || 0
+  const hasRateLimits =
+    rateLimitWindow > 0 && (rateLimitRequests > 0 || tokenLimit > 0 || rateLimitCost > 0)
+  if (!hasRateLimits) {
+    return null
+  }
+
+  const client = redis.getClient()
+  if (!client) {
+    return null
+  }
+
+  const keyId = apiKeyData.id
+  const windowStartKey = `rate_limit:window_start:${keyId}`
+  const requestCountKey = `rate_limit:requests:${keyId}`
+  const tokenCountKey = `rate_limit:tokens:${keyId}`
+  const costCountKey = `rate_limit:cost:${keyId}`
+
+  const now = Date.now()
+  const windowDuration = rateLimitWindow * 60 * 1000
+
+  let windowStart = await client.get(windowStartKey)
+  if (!windowStart) {
+    await client.set(windowStartKey, now, 'PX', windowDuration)
+    await client.set(requestCountKey, 0, 'PX', windowDuration)
+    await client.set(tokenCountKey, 0, 'PX', windowDuration)
+    await client.set(costCountKey, 0, 'PX', windowDuration)
+    windowStart = now
+  } else {
+    windowStart = parseInt(windowStart)
+    if (now - windowStart >= windowDuration) {
+      await client.set(windowStartKey, now, 'PX', windowDuration)
+      await client.set(requestCountKey, 0, 'PX', windowDuration)
+      await client.set(tokenCountKey, 0, 'PX', windowDuration)
+      await client.set(costCountKey, 0, 'PX', windowDuration)
+      windowStart = now
+    }
+  }
+
+  const currentRequests = parseInt((await client.get(requestCountKey)) || '0')
+  const currentTokens = parseInt((await client.get(tokenCountKey)) || '0')
+  const currentCost = parseFloat((await client.get(costCountKey)) || '0')
+
+  return {
+    windowStart,
+    windowDuration,
+    requestCountKey,
+    tokenCountKey,
+    costCountKey,
+    currentRequests,
+    currentTokens,
+    currentCost,
+    rateLimitRequests,
+    tokenLimit,
+    rateLimitCost
+  }
+}
+
+/**
+ * 判定是否已超限。返回 { exceeded, message }，message 可直接回给客户端。
+ */
+function checkRateLimitExceeded(info) {
+  if (!info) {
+    return { exceeded: false, message: null }
+  }
+  const resetTime = new Date(info.windowStart + info.windowDuration)
+  const remainingMinutes = Math.ceil((resetTime.getTime() - Date.now()) / 60000)
+  if (info.rateLimitRequests > 0 && info.currentRequests >= info.rateLimitRequests) {
+    return {
+      exceeded: true,
+      message: `已达到请求次数限制 (${info.currentRequests}/${info.rateLimitRequests})，将在 ${remainingMinutes} 分钟后重置`
+    }
+  }
+  if (info.tokenLimit > 0 && info.currentTokens >= info.tokenLimit) {
+    return {
+      exceeded: true,
+      message: `已达到 Token 限制 (${info.currentTokens}/${info.tokenLimit})，将在 ${remainingMinutes} 分钟后重置`
+    }
+  }
+  if (info.rateLimitCost > 0 && info.currentCost >= info.rateLimitCost) {
+    return {
+      exceeded: true,
+      message: `已达到费用限制 ($${info.currentCost.toFixed(2)}/$${info.rateLimitCost})，将在 ${remainingMinutes} 分钟后重置`
+    }
+  }
+  return { exceeded: false, message: null }
+}
+
 module.exports = {
-  updateRateLimitCounters
+  updateRateLimitCounters,
+  buildRateLimitInfo,
+  checkRateLimitExceeded
 }

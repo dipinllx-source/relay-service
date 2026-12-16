@@ -795,7 +795,8 @@ const configTomlLines = computed(() => [
   'name = "crs"',
   `base_url = "${openaiBaseUrl.value}"`,
   'wire_api = "responses"',
-  'requires_openai_auth = true'
+  'requires_openai_auth = true',
+  'supports_websockets = true'
 ])
 
 const configTomlContent = computed(() => configTomlLines.value.join('\n'))

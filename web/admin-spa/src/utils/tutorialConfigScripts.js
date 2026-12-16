@@ -63,7 +63,8 @@ export const buildCodexScript = (platform, { baseUrl, apiKey, model }) => {
     'name = "crs"',
     `base_url = ${js(baseUrl)}`,
     'wire_api = "responses"',
-    'requires_openai_auth = true'
+    'requires_openai_auth = true',
+    'supports_websockets = true'
   ]
   return wrapNodeScript(platform, [
     ...preamble(apiKey),

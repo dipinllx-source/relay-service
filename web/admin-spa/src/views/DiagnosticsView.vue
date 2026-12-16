@@ -694,7 +694,7 @@ const selfCheckScript = computed(() => {
       'try { $r=Invoke-WebRequest $u4 -Method Post -Headers $hd -ContentType "application/json" -Body $body -UseBasicParsing -TimeoutSec 40; $r4=$r.StatusCode -eq 200 } catch { $r4=$false }',
       'R "L4 真实往返(计少量配额)" $r4 "上游拒绝/账号耗尽/模型不支持：看响应体报错"',
       '$cf="$env:USERPROFILE\\.codex\\config.toml"; $af="$env:USERPROFILE\\.codex\\auth.json"',
-      'if(Test-Path $cf){ $raw=Get-Content $cf -Raw; $hp=$T -replace "^http://",""; $ipv4=$hp.Split(":")[0]; $port=$hp.Split(":")[1]; $map="http://[::ffff:$ipv4]:$port/openai"; R "L5 base_url 一致" ($raw.Contains("base_url = `"$T/openai`"") -or $raw.Contains("base_url = `"$map`"")) "config.toml base_url 应为 $T/openai（或等价 IPv4-mapped IPv6 写法）"; R "L5 wire_api" ($raw -match \'wire_api = "responses"\') "wire_api 应为 responses" } else { "[SKIP] L5 未找到 config.toml" }',
+      'if(Test-Path $cf){ $raw=Get-Content $cf -Raw; $hp=$T -replace "^http://",""; $ipv4=$hp.Split(":")[0]; $port=$hp.Split(":")[1]; $map="http://[::ffff:$ipv4]:$port/openai"; R "L5 base_url 一致" ($raw.Contains("base_url = `"$T/openai`"") -or $raw.Contains("base_url = `"$map`"")) "config.toml base_url 应为 $T/openai（或等价 IPv4-mapped IPv6 写法）"; R "L5 wire_api" ($raw -match \'wire_api = "responses"\') "wire_api 应为 responses"; R "L5 supports_websockets" ($raw -match \'supports_websockets = true\') "supports_websockets 应为 true（启用 WebSocket 长连接，缓存命中率显著更高）" } else { "[SKIP] L5 未找到 config.toml" }',
       'if(Test-Path $af){ R "L5 auth.json 密钥一致" ((Get-Content $af -Raw) -match [regex]::Escape($K)) "auth.json 密钥与上方输入不一致" } else { "[SKIP] L5 未找到 auth.json" }'
     ].join('\n')
   }
@@ -747,7 +747,7 @@ const selfCheckScript = computed(() => {
     'case "$R4" in *response.created*|*candidates*|*\'"content"\'*|*message_start*) pass "L4 真实往返（计少量配额）";; *) fail "L4 真实往返" "上游拒绝/账号耗尽/模型不支持：$R4";; esac',
     'CF=~/.codex/config.toml; AF=~/.codex/auth.json',
     'HP=${T#http://}; IPV4=${HP%%:*}; PORT=${HP##*:}; MAP="http://[::ffff:$IPV4]:$PORT/openai"',
-    'if [ -f "$CF" ]; then { grep -qF "base_url = \\"$T/openai\\"" "$CF" || grep -qF "base_url = \\"$MAP\\"" "$CF"; } && pass "L5 base_url 一致" || fail "L5 base_url 一致" "config.toml base_url 应为 $T/openai（或等价 IPv4-mapped IPv6 写法）"; grep -q \'wire_api = "responses"\' "$CF" && pass "L5 wire_api=responses" || fail "L5 wire_api" "应为 responses"; else skip "L5 未找到 config.toml"; fi',
+    'if [ -f "$CF" ]; then { grep -qF "base_url = \\"$T/openai\\"" "$CF" || grep -qF "base_url = \\"$MAP\\"" "$CF"; } && pass "L5 base_url 一致" || fail "L5 base_url 一致" "config.toml base_url 应为 $T/openai（或等价 IPv4-mapped IPv6 写法）"; grep -q \'wire_api = "responses"\' "$CF" && pass "L5 wire_api=responses" || fail "L5 wire_api" "应为 responses"; grep -q \'supports_websockets = true\' "$CF" && pass "L5 supports_websockets" || fail "L5 supports_websockets" "应为 true（启用 WebSocket 长连接，缓存命中率显著更高）"; else skip "L5 未找到 config.toml"; fi',
     'if [ -f "$AF" ]; then grep -qF "$K" "$AF" && pass "L5 auth.json 密钥一致" || fail "L5 auth.json 密钥一致" "与上方输入不一致"; else skip "L5 未找到 auth.json"; fi',
     'if command -v launchctl >/dev/null 2>&1; then SP=$(launchctl getenv CODEX_CLI_PATH); [ -n "$SP" ] && pass "L5 Desktop shim 已启用 ($SP)" || skip "L5 Desktop shim 未启用（CLI 用户忽略）"; fi'
   ].join('\n')

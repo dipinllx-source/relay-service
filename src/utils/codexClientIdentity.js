@@ -9,6 +9,10 @@
  *   codex_vscode   IDE 插件（VS Code / Cursor 等）
  *   Codex Desktop  ChatGPT.app 内置的 Codex App，例如：
  *                  Codex Desktop/0.162.0-alpha.17.2 (Mac OS 26.5.2; arm64) unknown (Codex Desktop; 26.1007.21159)
+ *   codex_desktop  app-server/exec 子进程（下划线小写变体），例如：
+ *                  codex_desktop/0.178.0-alpha.5 (Mac OS 27.2.0; arm64) unknown (codex_exec; 0.178.0-alpha.5)
+ *   codex-computer-use  computer-use 子系统
+ *   codex-mcp-client    MCP 客户端（UA 常不带平台段，且可能不带 originator 头）
  *
  * 所有"是否为 Codex 客户端"的判断都应走这里，避免各处正则口径不一致。
  * relay 自己发起的请求（连通性测试、空闲用量探测）用的客户端身份也在这里构造。
@@ -16,10 +20,20 @@
 
 const os = require('os')
 
-const CODEX_ORIGINATORS = ['codex_cli_rs', 'codex_exec', 'codex_vscode', 'Codex Desktop']
+const CODEX_ORIGINATORS = [
+  'codex_cli_rs',
+  'codex_exec',
+  'codex_vscode',
+  'Codex Desktop',
+  // 0.178 实测新增：app-server/exec 子进程用下划线小写变体，与空格的
+  // "Codex Desktop" 不是同一个字符串；computer-use 与 MCP 客户端各自独立身份。
+  'codex_desktop',
+  'codex-computer-use',
+  'codex-mcp-client'
+]
 
 // UA 前缀 = originator + "/" + 版本（版本可能带预发布后缀，如 0.162.0-alpha.17.2）
-const CODEX_UA_PATTERN = /^(codex_vscode|codex_cli_rs|codex_exec|Codex Desktop)\/(\d[\w.-]*)/i
+const CODEX_UA_PATTERN = /^(codex_vscode|codex_cli_rs|codex_exec|codex_desktop|codex-computer-use|codex-mcp-client|Codex Desktop)\/(\d[\w.-]*)/i
 
 const KNOWN_ORIGINATORS = new Set(CODEX_ORIGINATORS.map((value) => value.toLowerCase()))
 

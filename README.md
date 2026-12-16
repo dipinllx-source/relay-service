@@ -597,6 +597,7 @@ name = "crs"
 base_url = "http://127.0.0.1:3000/openai"  # 根据实际填写你服务器的ip地址或者域名
 wire_api = "responses"
 requires_openai_auth = true
+supports_websockets = true
 ```
 
 在 `~/.codex/auth.json` 文件中配置API密钥为 null：

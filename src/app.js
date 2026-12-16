@@ -34,6 +34,7 @@ const standardGeminiRoutes = require('./routes/standardGeminiRoutes')
 const openaiClaudeRoutes = require('./routes/openaiClaudeRoutes')
 const claudeOpenaiRoutes = require('./routes/claudeOpenaiRoutes')
 const openaiRoutes = require('./routes/openaiRoutes')
+const openaiResponsesWsService = require('./services/relay/openaiResponsesWsService')
 const droidRoutes = require('./routes/droidRoutes')
 const userRoutes = require('./routes/userRoutes')
 const azureOpenaiRoutes = require('./routes/azureOpenaiRoutes')
@@ -695,6 +696,10 @@ class Application {
       this.server.keepAliveTimeout = serverTimeout + 5000 // keepAlive 稍长一点
       logger.info(`⏱️  Server timeout set to ${serverTimeout}ms (${serverTimeout / 1000}s)`)
 
+      // dual-stack 时 this.server 是 net dispatcher，upgrade 事件在内层两个 server 上，
+      // 已在 buildDualStackListener 里挂过；这里覆盖非 dual 的 http/https 情况。
+      this.attachCodexWsUpgrade(this.server)
+
       // 🔄 定期清理任务
       this.startCleanupTasks()
 
@@ -841,6 +846,20 @@ class Application {
     }
   }
 
+  // 🔌 Codex Responses WebSocket：只接管 /openai/v1/responses 的 upgrade，
+  // 其余路径保持原有行为（不响应 upgrade，由 Node 默认关闭连接）。
+  attachCodexWsUpgrade(server) {
+    if (!server || typeof server.on !== 'function') return
+    server.on('upgrade', (req, socket, head) => {
+      try {
+        openaiResponsesWsService.handleUpgrade(req, socket, head)
+      } catch (err) {
+        logger.error(`❌ Codex WS upgrade handler: ${err.message}`)
+        if (socket && !socket.destroyed) socket.destroy()
+      }
+    })
+  }
+
   // 🎧 双协议单端口：TLS handshake 首字节 0x16 走 https，其余走 http。
   // 用于已放行端口上同时服务旧 http 客户端与强制 https 的客户端，避免新开公网端口。
   buildDualStackListener(httpsServer) {
@@ -854,6 +873,7 @@ class Application {
           sock.destroy()
         }
       })
+      this.attachCodexWsUpgrade(s)
     }
 
     // 首字节等待放宽到 60s：连接池会预建连并空闲持有，过早 destroy 会让客户端

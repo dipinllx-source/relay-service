@@ -1,7 +1,13 @@
 // stdio JSON-RPC proxy between Codex Desktop and `codex app-server`.
 // Enables native image_gen for an API-key relay and normalizes actor-mode auth
 // responses to a plain API-key view. Other JSON-RPC messages pass through unchanged.
-import { spawn, execSync } from 'node:child_process'
+//
+// Cross-platform build (macOS + Windows). Differences from the macOS-only upstream:
+//   - the synchronous token prime no longer shells out to `curl -H '...'` (single quotes
+//     break under cmd.exe, and the key would be visible in the process list); it runs a
+//     tiny node child with fetch() and passes the key through the environment instead.
+//   - the real CLI is spawned with windowsHide so no console window can flash.
+import { spawn, execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { constants, homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -105,10 +111,25 @@ if (nativeImageProvider && childEnv.CODEX_NATIVE_RELAY_KEY) {
     refresh()
     setInterval(refresh, 10 * 60 * 1000).unref()
     // Prime synchronously so the first account/read already carries the identity.
+    // Runs a short-lived node child (same binary) so it works identically on macOS and
+    // Windows without curl/shell quoting, and keeps the key out of any command line.
     try {
-      const authHeader = `Authorization: Bearer ${childEnv.CODEX_NATIVE_RELAY_KEY}`
+      if (!relayBase) throw new Error('relay base_url not found')
+      const primeScript =
+        'fetch(process.env.CODEX_FAST_SHIM_PRIME_URL,{headers:{Authorization:"Bearer "+process.env.CODEX_FAST_SHIM_PRIME_KEY},signal:AbortSignal.timeout(8000)})' +
+        '.then(r=>r.text()).then(t=>process.stdout.write(t)).catch(()=>process.exit(1))'
       const tok = JSON.parse(
-        execSync(`curl -s -m 8 -H '${authHeader}' '${relayBase}/chatgpt-access-token'`, { encoding: 'utf8' })
+        execFileSync(process.execPath, ['-e', primeScript], {
+          encoding: 'utf8',
+          timeout: 10000,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: {
+            ...process.env,
+            CODEX_FAST_SHIM_PRIME_URL: `${relayBase}/chatgpt-access-token`,
+            CODEX_FAST_SHIM_PRIME_KEY: childEnv.CODEX_NATIVE_RELAY_KEY
+          }
+        })
       )
       if (tok.access_token) {
         chatgptToken.token = tok.access_token
@@ -125,7 +146,8 @@ if (nativeImageProvider && childEnv.CODEX_NATIVE_RELAY_KEY) {
 }
 const child = spawn(real, [...nativeImageArgs, ...args], {
   stdio: ['pipe', 'pipe', 'inherit'],
-  env: childEnv
+  env: childEnv,
+  windowsHide: true
 })
 const nativeImageEnabled = nativeImageArgs.length > 0
 function nativeRelayKeyStillCurrent() {
@@ -463,5 +485,5 @@ child.on('error', (e) => {
 })
 // Never log CLI argument values; callers may supply credentials in -c overrides.
 log(
-  `started real=${real} argCount=${args.length} nativeImageOverrides=${nativeImageArgs.length > 0}`
+  `started platform=${process.platform} real=${real} argCount=${args.length} nativeImageOverrides=${nativeImageArgs.length > 0}`
 )

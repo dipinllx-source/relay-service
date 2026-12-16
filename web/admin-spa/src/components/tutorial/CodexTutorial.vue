@@ -17,6 +17,12 @@
           {{ verifiedVersions.date }} 在该版本实测通过，含 Fast 闪电标、模型选择器与原生生图）
         </li>
         <li>
+          • <strong>Codex Desktop（Windows）：{{ verifiedVersions.desktopWindows }}</strong
+          >（{{ verifiedVersions.desktopWindowsBuild }}；第 4 步 Windows Shim 于
+          {{ verifiedVersions.windowsDate }} 在该版本实测：Desktop 经 Shim 启动
+          app-server，账号身份映射与 priority 档位生效）
+        </li>
+        <li>
           • <strong>中转服务：{{ verifiedVersions.date }} 及之后版本</strong>（需包含
           <code class="rounded bg-green-100 px-1 dark:bg-green-900"
             >/openai/chatgpt-access-token</code
@@ -341,15 +347,15 @@
           class="tutorial-step-marker mr-2 flex h-6 w-6 items-center justify-center rounded-full bg-orange-500 text-xs font-bold text-white sm:mr-3 sm:h-8 sm:w-8 sm:text-sm"
           >4</span
         >
-        {{ platform === 'macos' ? '代理启动' : '启动并使用 Codex' }}
+        {{ hasDesktopShim ? '代理启动' : '启动并使用 Codex' }}
       </h4>
       <div
         class="rounded-xl border border-orange-100 bg-gradient-to-r from-orange-50 to-yellow-50 p-4 dark:border-orange-500/40 dark:from-orange-950/30 dark:to-yellow-950/30 sm:p-6"
       >
         <p class="mb-3 text-sm text-gray-700 dark:text-gray-300 sm:mb-4 sm:text-base">
           {{
-            platform === 'macos'
-              ? '配置完成后，CLI 进入项目目录即可使用；macOS 建议同时启用下方 Desktop 代理（Shim），恢复闪电标、模型选择器与原生生图。'
+            hasDesktopShim
+              ? `配置完成后，CLI 进入项目目录即可使用；${platformName} 建议同时启用下方 Desktop 代理（Shim），恢复闪电标、模型选择器与原生生图。`
               : '配置完成后，进入项目目录即可使用 Codex：'
           }}
         </p>
@@ -574,6 +580,176 @@
           </li>
         </ul>
       </div>
+
+      <!-- Windows：Desktop 代理（Shim） -->
+      <div
+        v-if="platform === 'windows'"
+        class="mt-4 rounded-xl border border-yellow-100 bg-gradient-to-r from-yellow-50 to-amber-50 p-4 dark:border-yellow-500/40 dark:from-yellow-950/30 dark:to-amber-950/30 sm:p-6"
+      >
+        <h5
+          class="mb-2 flex items-center text-base font-semibold text-gray-800 dark:text-gray-200 sm:mb-3 sm:text-lg"
+        >
+          <i class="fas fa-wand-magic-sparkles mr-2 text-yellow-600" />
+          Desktop 代理（Shim）
+        </h5>
+        <p class="mb-4 text-sm text-gray-700 dark:text-gray-300 sm:text-base">
+          Codex Desktop（Windows 版，开始菜单中的 Codex）通过中转服务使用 API Key
+          登录时，同样会隐藏闪电（Fast）开关、不暴露内置
+          <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">image_gen</code>
+          图像生成工具。Windows Shim 与 macOS 版功能一致，并共用同一个
+          <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">proxy.mjs</code>。区别是
+          Desktop 在 Windows 上不经过 shell 启动内置 CLI，因此包装器必须是一个
+          <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">.exe</code>：下面的命令会下载
+          C# 源码，用 Windows 自带的 .NET Framework 编译器在本机生成
+          <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">codex.exe</code>
+          启动器，不需要安装任何 SDK，也不下载二进制文件。启动器会自动定位 Desktop
+          安装目录（随版本变化）中的真实
+          <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">codex.exe</code>，只代理 stdio
+          <code class="rounded bg-yellow-100 px-1 dark:bg-yellow-900">app-server</code>
+          子进程，其余命令原样透传；找不到 node 或 proxy.mjs 时自动退回原生行为。
+        </p>
+        <div class="space-y-4">
+          <div
+            class="rounded-lg border border-yellow-200 bg-yellow-50 p-3 dark:border-yellow-500/40 dark:bg-yellow-950/30 sm:p-4"
+          >
+            <h6 class="mb-2 font-medium text-yellow-800 dark:text-yellow-300">1. 创建 Shim</h6>
+            <p class="mb-3 text-sm text-yellow-700 dark:text-yellow-300">
+              在 PowerShell 中整段粘贴执行（无需管理员权限）。如果 Desktop 已经在通过 Shim
+              运行，请先完全退出 Desktop，否则旧的 codex.exe 被占用会导致编译失败。
+            </p>
+            <div class="tutorial-command-box">
+              <div class="mb-2"># 创建目录并下载启动器源码和代理</div>
+              <div class="whitespace-nowrap text-gray-300">
+                New-Item -ItemType Directory -Force "$env:USERPROFILE\.codex\fast-shim" | Out-Null
+              </div>
+              <div class="whitespace-nowrap text-gray-300">
+                curl.exe -fsSL {{ fastShimWindowsSourceUrl }} -o
+                "$env:USERPROFILE\.codex\fast-shim\CodexFastShim.cs"
+              </div>
+              <div class="whitespace-nowrap text-gray-300">
+                curl.exe -fsSL {{ fastShimProxyUrl }} -o
+                "$env:USERPROFILE\.codex\fast-shim\proxy.mjs"
+              </div>
+              <div class="mb-2 mt-2"># 用系统自带的编译器生成启动器 codex.exe</div>
+              <div class="whitespace-nowrap text-gray-300">{{ windowsShimCompileCmd }}</div>
+              <div class="mb-2 mt-2"># 自检：应输出 codex-cli 版本号</div>
+              <div class="whitespace-nowrap text-gray-300">
+                &amp; "$env:USERPROFILE\.codex\fast-shim\codex.exe" --version
+              </div>
+            </div>
+            <p class="mt-2 text-xs text-yellow-600 dark:text-yellow-400">
+              💡 两个文件由本服务直接提供，也可以手动下载
+              <a class="underline" download="CodexFastShim.cs" :href="fastShimWindowsSourceUrl"
+                >CodexFastShim.cs</a
+              >
+              和
+              <a class="underline" download="proxy.mjs" :href="fastShimProxyUrl">proxy.mjs</a>
+              后放到 %USERPROFILE%\.codex\fast-shim\ 目录再执行编译命令。
+            </p>
+          </div>
+          <div
+            class="rounded-lg border border-yellow-200 bg-yellow-50 p-3 dark:border-yellow-500/40 dark:bg-yellow-950/30 sm:p-4"
+          >
+            <h6 class="mb-2 font-medium text-yellow-800 dark:text-yellow-300">
+              2. 启用并重启 Desktop
+            </h6>
+            <p class="mb-3 text-sm text-yellow-700 dark:text-yellow-300">
+              开关是<strong>用户级环境变量</strong>，写入后永久生效，重启电脑也不会丢失，因此
+              Windows 不需要 macOS 的 LaunchAgent。
+            </p>
+            <div class="tutorial-command-box">
+              <div class="mb-2"># 让 Desktop 使用 Shim 作为内置 CLI</div>
+              <div class="whitespace-nowrap text-gray-300">{{ windowsShimEnableCmd }}</div>
+              <div class="mb-2 mt-2">
+                # 完全退出 Codex Desktop（任务栏托盘图标右键 → 退出），再从开始菜单重新打开
+              </div>
+              <div class="mb-2 mt-2"># 重启后输入框旁出现闪电标，新建对话即可使用原生生图</div>
+            </div>
+          </div>
+          <div
+            class="rounded-lg border border-yellow-200 bg-yellow-50 p-3 dark:border-yellow-500/40 dark:bg-yellow-950/30 sm:p-4"
+          >
+            <h6 class="mb-2 font-medium text-yellow-800 dark:text-yellow-300">3. 确认已生效</h6>
+            <div class="tutorial-command-box">
+              <div class="mb-2"># 应输出 ...\.codex\fast-shim\codex.exe</div>
+              <div class="whitespace-nowrap text-gray-300">
+                [Environment]::GetEnvironmentVariable('CODEX_CLI_PATH', 'User')
+              </div>
+              <div class="mb-2 mt-2">
+                # 重启 Desktop 后应看到 launcher ... proxy 与 restored account status ...
+                kind=chatgpt
+              </div>
+              <div class="whitespace-nowrap text-gray-300">
+                Get-Content "$env:USERPROFILE\.codex\fast-shim\shim.log" -Tail 20
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="platform === 'windows'"
+        class="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-500/40 dark:bg-blue-950/30 sm:p-4"
+      >
+        <h6 class="mb-2 font-medium text-blue-800 dark:text-blue-300">注意事项</h6>
+        <ul class="space-y-1 text-sm text-blue-700 dark:text-blue-300">
+          <li>
+            • <strong>Desktop 更新后</strong>：启动器会自动找到新版本的内置
+            codex.exe，一般无需处理；若启动异常或模型选择器卡住，先完全退出 Desktop，重新执行上面的
+            「1. 创建 Shim」（覆盖旧文件并重新编译）再打开；仍异常则关闭 Shim。
+          </li>
+          <li>
+            • <strong>只关闭原生生图、保留 Fast：</strong>执行
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >[Environment]::SetEnvironmentVariable('CODEX_NATIVE_IMAGE_DISABLE', '1',
+              'User')</code
+            >
+            后重启 Desktop；恢复时把值改为
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">$null</code> 再重启 Desktop。
+          </li>
+          <li>
+            • <strong>关闭整个 Shim：</strong>
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">{{
+              windowsShimDisableCmd
+            }}</code>
+            并重启 Desktop；之后可删除
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >%USERPROFILE%\.codex\fast-shim</code
+            >
+            目录。
+          </li>
+          <li>
+            • <strong>沙箱：</strong>启用 Shim 后 Desktop 会把它视为自定义 CLI，不再使用安装包内置的
+            Windows 沙箱服务，改为按
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">config.toml</code> 中
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">[windows] sandbox</code>
+            的设置运行（与独立 Codex CLI 相同），建议设为
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">"elevated"</code>。
+          </li>
+          <li>
+            • <strong>生效时机：</strong>修改 Shim、更新 API Key 或重新登录后，都需要完全退出并重启
+            Desktop；生图请在重启后新建对话。
+          </li>
+          <li>
+            • <strong>图像模型与保存位置：</strong>内置工具固定使用
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900">gpt-image-2</code>
+            ；图片默认保存在
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >%USERPROFILE%\.codex\generated_images\</code
+            >。
+          </li>
+          <li>
+            • <strong>账号要求与计费：</strong>与 macOS 相同，中转账号池需有可用的 ChatGPT OAuth
+            OpenAI 账号；Fast 按 priority 档位计费，图片按图片模型单独计费。
+          </li>
+          <li>
+            • <strong>排查日志：</strong>
+            <code class="rounded bg-blue-100 px-1 dark:bg-blue-900"
+              >%USERPROFILE%\.codex\fast-shim\shim.log</code
+            >（不记录参数值与 API Key）。
+          </li>
+        </ul>
+      </div>
     </div>
 
     <!-- 故障排除 -->
@@ -632,10 +808,11 @@
           <summary class="apple-accordion__summary">Codex 提示没有可用的内置图像生成工具</summary>
           <div class="apple-accordion__content">
             <ul class="list-inside list-disc space-y-1 text-sm">
-              <li>确认系统选择为 macOS，并已完成上面的 Shim 安装和 Desktop 重启</li>
+              <li>确认已完成第 4 步的 Shim 安装和 Desktop 重启（macOS / Windows）</li>
               <li>
-                执行 <code>launchctl getenv CODEX_CLI_PATH</code>，应输出
-                <code>~/.codex/fast-shim/codex</code>
+                执行 <code>{{ shimGetEnvCmd }}</code
+                >，应输出
+                <code>{{ shimPathDisplay }}</code>
                 对应路径；为空说明开关未生效，重新执行启用命令并重启 Desktop
               </li>
               <li>请在重启后新建对话，旧会话不会自动刷新工具列表</li>
@@ -649,13 +826,13 @@
           <div class="apple-accordion__content">
             <ul class="list-inside list-disc space-y-1 text-sm">
               <li>
-                确认 Shim 为 2026-12-15 或之后版本：重新执行第 4 步的两个
-                <code>curl</code> 下载命令覆盖旧文件，再完全退出并重启 Desktop
+                确认 Shim 为 2026-12-15 或之后版本：重新执行第 4 步的「1. 创建
+                Shim」覆盖旧文件，再完全退出并重启 Desktop
               </li>
               <li>
-                确认中转服务包含"适配版本"中列出的两个只读接口；旧版中转服务请关闭 Shim（<code
-                  >launchctl unsetenv CODEX_CLI_PATH</code
-                >
+                确认中转服务包含"适配版本"中列出的两个只读接口；旧版中转服务请关闭 Shim（<code>{{
+                  shimDisableCmd
+                }}</code>
                 后重启 Desktop）
               </li>
               <li>
@@ -665,8 +842,7 @@
                 bundled CLI 或官方目录补齐对应条目
               </li>
               <li>
-                仍异常时执行 <code>launchctl unsetenv CODEX_CLI_PATH</code> 并重启 Desktop
-                恢复原生行为
+                仍异常时执行 <code>{{ shimDisableCmd }}</code> 并重启 Desktop 恢复原生行为
               </li>
             </ul>
           </div>
@@ -723,7 +899,10 @@ const verifiedVersions = {
   cli: '0.171.0',
   desktop: '26.1209.41427',
   desktopBuild: '2026-12-09 构建，内置 app-server 0.171.0 / 后台服务 0.174.0',
-  date: '2026-12-15'
+  date: '2026-12-15',
+  desktopWindows: '26.1212.5555.0',
+  desktopWindowsBuild: 'Microsoft Store 版，内置 app-server 0.178.0-alpha.5',
+  windowsDate: '2026-12-17'
 }
 
 const { openaiBaseUrl, ipv6OpenaiBaseUrl } = useTutorialUrls()
@@ -733,6 +912,13 @@ const { openaiBaseUrl, ipv6OpenaiBaseUrl } = useTutorialUrls()
 const fastShimBase = `${window.location.origin}${import.meta.env.BASE_URL}fast-shim`
 const fastShimCodexUrl = `${fastShimBase}/codex`
 const fastShimProxyUrl = `${fastShimBase}/proxy.mjs`
+// Windows：Desktop 不经 shell 启动 CODEX_CLI_PATH，包装器须为 .exe；下发 C# 源码在本机用
+// 系统自带 csc.exe 编译，避免分发二进制
+const fastShimWindowsSourceUrl = `${fastShimBase}/CodexFastShim.cs`
+const windowsShimDir = '$env:USERPROFILE\\.codex\\fast-shim'
+const windowsShimCompileCmd = `& "$env:WINDIR\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe" /nologo /optimize+ /target:exe "/out:${windowsShimDir}\\codex.exe" "${windowsShimDir}\\CodexFastShim.cs"`
+const windowsShimEnableCmd = `[Environment]::SetEnvironmentVariable('CODEX_CLI_PATH', "${windowsShimDir}\\codex.exe", 'User')`
+const windowsShimDisableCmd = `[Environment]::SetEnvironmentVariable('CODEX_CLI_PATH', $null, 'User')`
 
 // 重启保活：登录时恢复 CODEX_CLI_PATH；守卫保证 shim 缺失时不设置变量
 const launchAgentLines = [
@@ -759,6 +945,21 @@ const codexModel = computed(
 )
 
 const shellName = computed(() => (props.platform === 'windows' ? 'PowerShell' : '终端'))
+
+// Desktop 代理（Shim）目前提供 macOS 与 Windows 两个版本
+const hasDesktopShim = computed(() => ['macos', 'windows'].includes(props.platform))
+const isWindows = computed(() => props.platform === 'windows')
+const shimGetEnvCmd = computed(() =>
+  isWindows.value
+    ? "[Environment]::GetEnvironmentVariable('CODEX_CLI_PATH', 'User')"
+    : 'launchctl getenv CODEX_CLI_PATH'
+)
+const shimDisableCmd = computed(() =>
+  isWindows.value ? windowsShimDisableCmd : 'launchctl unsetenv CODEX_CLI_PATH'
+)
+const shimPathDisplay = computed(() =>
+  isWindows.value ? '%USERPROFILE%\\.codex\\fast-shim\\codex.exe' : '~/.codex/fast-shim/codex'
+)
 
 const oneClickLines = computed(() =>
   buildCodexScript(props.platform, {

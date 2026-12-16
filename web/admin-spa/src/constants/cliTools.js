@@ -42,8 +42,8 @@ export const cliToolSteps = {
     { id: 'tut-step-config', label: '配置 Codex', icon: 'fas fa-cog', group: 'steps' },
     {
       id: 'tut-step-usage',
-      label: '启动并使用',
-      icon: 'fas fa-play',
+      label: '代理启动',
+      icon: 'fas fa-wand-magic-sparkles',
       group: 'steps',
       platform: 'windows'
     },

@@ -2082,6 +2082,9 @@ const lastUsageCache = ref(new Map())
 const lastUsageLoading = ref(new Set())
 const apiKeyModelStats = ref({})
 const apiKeyDateFilters = ref({})
+const modelRequests = new Map()
+let serverToday
+let pageStatsRequest = 0
 const defaultTime = ref([new Date(2000, 1, 1, 0, 0, 0), new Date(2000, 2, 1, 23, 59, 59)])
 const accounts = ref({
   claude: [],
@@ -2524,6 +2527,11 @@ const loadApiKeys = async (clearStatsCache = true) => {
 
       // 异步加载当前页的统计数据（不等待，让页面先显示基础数据）
       loadPageStats()
+      for (const key of apiKeys.value) {
+        if (expandedApiKeys.value[key.id]) {
+          loadApiKeyModelStats(key.id)
+        }
+      }
       // 异步加载当前页的最后使用账号数据
       loadPageLastUsage()
     }
@@ -2581,9 +2589,12 @@ const loadPageStats = async () => {
       requestBody.endDate = endDate
     }
 
+    const requestId = ++pageStatsRequest
     const response = await httpApis.getApiKeysBatchStatsApi(requestBody)
+    if (requestId !== pageStatsRequest) return
 
     if (response.success && response.data) {
+      serverToday = response.today
       // 更新缓存
       for (const [keyId, stats] of Object.entries(response.data)) {
         statsCache.value.set(keyId, {
@@ -3110,37 +3121,34 @@ const toggleApiKeyModelStats = async (keyId) => {
       initApiKeyDateFilter(keyId)
     }
     // 加载模型统计数据
-    await loadApiKeyModelStats(keyId, true)
+    await loadApiKeyModelStats(keyId)
   } else {
     expandedApiKeys.value[keyId] = false
   }
 }
 
-// 加载 API Key 的模型统计
-const loadApiKeyModelStats = async (keyId, forceReload = false) => {
-  if (!forceReload && apiKeyModelStats.value[keyId] && apiKeyModelStats.value[keyId].length > 0) {
-    return
-  }
-
+// 快捷范围由服务端按统计时区计算，日期控件展示服务端实际采用的范围。
+const loadApiKeyModelStats = async (keyId) => {
   const filter = getApiKeyDateFilter(keyId)
-
+  const request = Symbol()
+  modelRequests.set(keyId, request)
+  delete apiKeyModelStats.value[keyId]
   try {
-    const params = {}
-
-    if (filter.customStart && filter.customEnd) {
-      params.startDate = filter.customStart
-      params.endDate = filter.customEnd
-      params.period = 'custom'
-    } else {
-      params.period =
-        filter.preset === 'today' ? 'daily' : filter.preset === '7days' ? 'daily' : 'monthly'
+    const params = { period: filter.preset }
+    if (filter.type === 'custom') {
+      params.startDate = filter.customRange[0].slice(0, 10)
+      params.endDate = filter.customRange[1].slice(0, 10)
     }
 
     const data = await httpApis.getApiKeyModelStatsApi(keyId, params)
-    if (data.success) {
-      apiKeyModelStats.value[keyId] = data.data || []
+    if (modelRequests.get(keyId) !== request) return
+    if (!data.success) throw new Error('加载模型统计失败')
+    if (data.range) {
+      filter.customRange = fullDays(data.range.startDate, data.range.endDate)
     }
-  } catch (error) {
+    apiKeyModelStats.value[keyId] = data.data || []
+  } catch {
+    if (modelRequests.get(keyId) !== request) return
     showToast('加载模型统计失败', 'error')
     apiKeyModelStats.value[keyId] = []
   }
@@ -3470,58 +3478,28 @@ const handleTimeRangeChange = (value) => {
   }
 }
 
+const fullDays = (start, end) => [`${start} 00:00:00`, `${end} 23:59:59`]
+
+const defaultCustomRange = () => {
+  const end = serverToday || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  const start = new Date(end)
+  start.setUTCDate(start.getUTCDate() - 6)
+  return fullDays(start.toISOString().slice(0, 10), end)
+}
+
 // 设置全局日期预设
 const setGlobalDateFilterPreset = (preset) => {
   globalDateFilter.preset = preset
-
   if (preset === 'custom') {
-    // 自定义选项，不自动设置日期，等待用户选择
     globalDateFilter.type = 'custom'
-    // 如果没有自定义范围，设置默认为最近7天
-    if (!globalDateFilter.customRange) {
-      const today = new Date()
-      const startDate = new Date(today)
-      startDate.setDate(today.getDate() - 6)
-
-      const formatDate = (date) => {
-        return (
-          date.getFullYear() +
-          '-' +
-          String(date.getMonth() + 1).padStart(2, '0') +
-          '-' +
-          String(date.getDate()).padStart(2, '0') +
-          ' 00:00:00'
-        )
-      }
-
-      globalDateFilter.customRange = [formatDate(startDate), formatDate(today)]
-      globalDateFilter.customStart = startDate.toISOString().split('T')[0]
-      globalDateFilter.customEnd = today.toISOString().split('T')[0]
-    }
-  } else if (preset === 'all') {
-    // 全部时间选项
+    globalDateFilter.customRange ||= defaultCustomRange()
+    globalDateFilter.customStart = globalDateFilter.customRange[0].slice(0, 10)
+    globalDateFilter.customEnd = globalDateFilter.customRange[1].slice(0, 10)
+  } else {
     globalDateFilter.type = 'preset'
     globalDateFilter.customStart = null
     globalDateFilter.customEnd = null
-  } else {
-    // 预设选项（今日、7天或30天）
-    globalDateFilter.type = 'preset'
-    const today = new Date()
-    const startDate = new Date(today)
-
-    if (preset === 'today') {
-      // 今日：从今天开始到今天结束
-      startDate.setHours(0, 0, 0, 0)
-    } else if (preset === '7days') {
-      startDate.setDate(today.getDate() - 6)
-    } else if (preset === '30days') {
-      startDate.setDate(today.getDate() - 29)
-    }
-
-    globalDateFilter.customStart = startDate.toISOString().split('T')[0]
-    globalDateFilter.customEnd = today.toISOString().split('T')[0]
   }
-
   loadApiKeys()
 }
 
@@ -3542,26 +3520,19 @@ const onGlobalCustomDateRangeChange = (value) => {
 
 // 初始化API Key的日期筛选器
 const initApiKeyDateFilter = (keyId) => {
-  const today = new Date()
-  const startDate = new Date(today)
-  startDate.setHours(0, 0, 0, 0) // 今日从0点开始
-
   apiKeyDateFilters.value[keyId] = {
     type: 'preset',
     preset: 'today',
-    customStart: today.toISOString().split('T')[0],
-    customEnd: today.toISOString().split('T')[0],
     customRange: null,
     presetOptions: [
-      { value: 'today', label: '今日', days: 1 },
-      { value: '7days', label: '7天', days: 7 },
-      { value: '30days', label: '30天', days: 30 },
-      { value: 'custom', label: '自定义', days: -1 }
+      { value: 'today', label: '今日' },
+      { value: '7days', label: '7天' },
+      { value: '30days', label: '30天' },
+      { value: 'custom', label: '自定义' }
     ]
   }
 }
 
-// 获取API Key的日期筛选器状态
 const getApiKeyDateFilter = (keyId) => {
   if (!apiKeyDateFilters.value[keyId]) {
     initApiKeyDateFilter(keyId)
@@ -3569,106 +3540,28 @@ const getApiKeyDateFilter = (keyId) => {
   return apiKeyDateFilters.value[keyId]
 }
 
-// 设置 API Key 日期预设
 const setApiKeyDateFilterPreset = (preset, keyId) => {
   const filter = getApiKeyDateFilter(keyId)
-  filter.type = 'preset'
   filter.preset = preset
-
-  const option = filter.presetOptions.find((opt) => opt.value === preset)
-  if (option) {
-    if (preset === 'custom') {
-      // 自定义选项，不自动设置日期，等待用户选择
-      filter.type = 'custom'
-      // 如果没有自定义范围，设置默认为最近7天
-      if (!filter.customRange) {
-        const today = new Date()
-        const startDate = new Date(today)
-        startDate.setDate(today.getDate() - 6)
-
-        const formatDate = (date) => {
-          return (
-            date.getFullYear() +
-            '-' +
-            String(date.getMonth() + 1).padStart(2, '0') +
-            '-' +
-            String(date.getDate()).padStart(2, '0') +
-            ' 00:00:00'
-          )
-        }
-
-        filter.customRange = [formatDate(startDate), formatDate(today)]
-        filter.customStart = startDate.toISOString().split('T')[0]
-        filter.customEnd = today.toISOString().split('T')[0]
-      }
-    } else {
-      // 预设选项
-      const today = new Date()
-      const startDate = new Date(today)
-      startDate.setDate(today.getDate() - (option.days - 1))
-
-      filter.customStart = startDate.toISOString().split('T')[0]
-      filter.customEnd = today.toISOString().split('T')[0]
-
-      const formatDate = (date) => {
-        return (
-          date.getFullYear() +
-          '-' +
-          String(date.getMonth() + 1).padStart(2, '0') +
-          '-' +
-          String(date.getDate()).padStart(2, '0') +
-          ' 00:00:00'
-        )
-      }
-
-      filter.customRange = [formatDate(startDate), formatDate(today)]
-    }
-  }
-
-  loadApiKeyModelStats(keyId, true)
+  filter.type = preset === 'custom' ? 'custom' : 'preset'
+  filter.customRange = preset === 'custom' ? filter.customRange || defaultCustomRange() : null
+  loadApiKeyModelStats(keyId)
 }
 
-// API Key 自定义日期范围变化
 const onApiKeyCustomDateRangeChange = (keyId, value) => {
-  const filter = getApiKeyDateFilter(keyId)
-
   if (value && value.length === 2) {
-    filter.type = 'custom'
-    filter.preset = 'custom'
-    filter.customRange = value
-    filter.customStart = value[0].split(' ')[0]
-    filter.customEnd = value[1].split(' ')[0]
-
-    loadApiKeyModelStats(keyId, true)
+    const filter = getApiKeyDateFilter(keyId)
+    filter.customRange = fullDays(value[0].slice(0, 10), value[1].slice(0, 10))
+    setApiKeyDateFilterPreset('custom', keyId)
   } else if (value === null) {
-    // 清空时恢复默认7天
     setApiKeyDateFilterPreset('7days', keyId)
   }
 }
 
-// 禁用未来日期
-const disabledDate = (date) => {
-  return date > new Date()
-}
+const disabledDate = (date) => date > new Date()
 
-// 重置API Key日期筛选器
 const resetApiKeyDateFilter = (keyId) => {
-  const filter = getApiKeyDateFilter(keyId)
-
-  // 重置为默认的今日
-  filter.type = 'preset'
-  filter.preset = 'today'
-
-  const today = new Date()
-  const startDate = new Date(today)
-  startDate.setHours(0, 0, 0, 0) // 今日从0点开始
-
-  filter.customStart = today.toISOString().split('T')[0]
-  filter.customEnd = today.toISOString().split('T')[0]
-  filter.customRange = null
-
-  // 重新加载数据
-  loadApiKeyModelStats(keyId, true)
+  setApiKeyDateFilterPreset('today', keyId)
   showToast('已重置筛选条件并刷新数据', 'info')
 }
 

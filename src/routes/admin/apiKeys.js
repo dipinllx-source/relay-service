@@ -1,6 +1,7 @@
 const express = require('express')
 const apiKeyService = require('../../services/apiKeyService')
 const redis = require('../../models/redis')
+const { usageDates, dailyModelKeys } = require('../../services/apiKeyUsageRange')
 const { authenticateAdmin } = require('../../middleware/auth')
 const logger = require('../../utils/logger')
 const CostCalculator = require('../../utils/costCalculator')
@@ -952,7 +953,7 @@ router.post('/api-keys/batch-stats', authenticateAdmin, async (req, res) => {
   try {
     const {
       keyIds, // 必需：API Key ID 数组
-      timeRange = 'all', // 时间范围：all, today, 7days, monthly, custom
+      timeRange = 'all', // 时间范围：all, today, 7days, 30days, monthly, custom
       startDate, // custom 时必需
       endDate // custom 时必需
     } = req.body
@@ -973,36 +974,14 @@ router.post('/api-keys/batch-stats', authenticateAdmin, async (req, res) => {
       })
     }
 
-    // 验证 custom 时间范围的参数
-    if (timeRange === 'custom') {
-      if (!startDate || !endDate) {
-        return res.status(400).json({
-          success: false,
-          error: 'startDate and endDate are required for custom time range'
-        })
+    const today = redis.getDateStringInTimezone()
+    let keysById
+    if (timeRange !== 'all' && timeRange !== 'monthly') {
+      const dates = usageDates(timeRange, today, startDate, endDate)
+      if (!dates) {
+        return res.status(400).json({ success: false, error: 'Invalid date range (max 365 days)' })
       }
-      const start = new Date(startDate)
-      const end = new Date(endDate)
-      if (isNaN(start.getTime()) || isNaN(end.getTime())) {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid date format'
-        })
-      }
-      if (start > end) {
-        return res.status(400).json({
-          success: false,
-          error: 'startDate must be before or equal to endDate'
-        })
-      }
-      // 限制最大范围为 365 天
-      const daysDiff = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1
-      if (daysDiff > 365) {
-        return res.status(400).json({
-          success: false,
-          error: 'Date range cannot exceed 365 days'
-        })
-      }
+      keysById = await dailyModelKeys(keyIds, dates)
     }
 
     logger.info(
@@ -1016,7 +995,7 @@ router.post('/api-keys/batch-stats', authenticateAdmin, async (req, res) => {
     await Promise.all(
       keyIds.map(async (keyId) => {
         try {
-          stats[keyId] = await calculateKeyStats(keyId, timeRange, startDate, endDate)
+          stats[keyId] = await calculateKeyStats(keyId, timeRange, today, keysById?.get(keyId))
         } catch (error) {
           logger.error(`❌ Failed to calculate stats for key ${keyId}:`, error)
           stats[keyId] = {
@@ -1043,7 +1022,7 @@ router.post('/api-keys/batch-stats', authenticateAdmin, async (req, res) => {
       })
     )
 
-    return res.json({ success: true, data: stats })
+    return res.json({ success: true, data: stats, today })
   } catch (error) {
     logger.error('❌ Failed to calculate batch stats:', error)
     return res.status(500).json({
@@ -1054,62 +1033,19 @@ router.post('/api-keys/batch-stats', authenticateAdmin, async (req, res) => {
   }
 })
 
-/**
- * 计算单个 Key 的统计数据
- * @param {string} keyId - API Key ID
- * @param {string} timeRange - 时间范围
- * @param {string} startDate - 开始日期 (custom 模式)
- * @param {string} endDate - 结束日期 (custom 模式)
- * @returns {Object} 统计数据
- */
-async function calculateKeyStats(keyId, timeRange, startDate, endDate) {
+// 日、月、累计三种来源互斥，不能再按当前月份过滤日数据。
+async function calculateKeyStats(keyId, timeRange, today, dailyKeys) {
   const client = redis.getClientSafe()
-  const tzDate = redis.getDateInTimezone()
-  const today = redis.getDateStringInTimezone()
-
-  // 构建搜索模式
-  const searchPatterns = []
-
-  if (timeRange === 'custom' && startDate && endDate) {
-    // 自定义日期范围
-    const start = new Date(startDate)
-    const end = new Date(endDate)
-    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-      const dateStr = redis.getDateStringInTimezone(d)
-      searchPatterns.push(`usage:${keyId}:model:daily:*:${dateStr}`)
-    }
-  } else if (timeRange === 'today') {
-    searchPatterns.push(`usage:${keyId}:model:daily:*:${today}`)
-  } else if (timeRange === '7days') {
-    // 最近7天
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(tzDate)
-      d.setDate(d.getDate() - i)
-      const dateStr = redis.getDateStringInTimezone(d)
-      searchPatterns.push(`usage:${keyId}:model:daily:*:${dateStr}`)
-    }
-  } else if (timeRange === 'monthly') {
-    // 当月
-    const currentMonth = `${tzDate.getUTCFullYear()}-${String(tzDate.getUTCMonth() + 1).padStart(2, '0')}`
-    searchPatterns.push(`usage:${keyId}:model:monthly:*:${currentMonth}`)
+  let uniqueKeys
+  if (dailyKeys) {
+    uniqueKeys = [...dailyKeys]
   } else {
-    // all - 使用 alltime key（无 TTL，数据完整），避免 daily/monthly 键过期导致数据丢失
-    searchPatterns.push(`usage:${keyId}:model:alltime:*`)
+    const pattern =
+      timeRange === 'monthly'
+        ? `usage:${keyId}:model:monthly:*:${today.slice(0, 7)}`
+        : `usage:${keyId}:model:alltime:*`
+    uniqueKeys = [...new Set(await redis.scanKeys(pattern))]
   }
-
-  // 使用 SCAN 收集所有匹配的 keys
-  const allKeys = []
-  for (const pattern of searchPatterns) {
-    let cursor = '0'
-    do {
-      const [newCursor, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 100)
-      cursor = newCursor
-      allKeys.push(...keys)
-    } while (cursor !== '0')
-  }
-
-  // 去重
-  const uniqueKeys = [...new Set(allKeys)]
 
   // 获取实时限制数据（窗口数据不受时间范围筛选影响，始终获取当前窗口状态）
   let dailyCost = 0
@@ -1220,13 +1156,11 @@ async function calculateKeyStats(keyId, timeRange, startDate, endDate) {
   const modelStatsMap = new Map()
   let totalRequests = 0
 
-  // alltime key 的模式：usage:{keyId}:model:alltime:{model}
-  const alltimeKeyPattern = /usage:.+:model:alltime:(.+)$/
-  // 用于去重：先统计月数据，避免与日数据重复
-  const dailyKeyPattern = /usage:.+:model:daily:(.+):\d{4}-\d{2}-\d{2}$/
-  const monthlyKeyPattern = /usage:.+:model:monthly:(.+):\d{4}-\d{2}$/
-  const currentMonth = `${tzDate.getUTCFullYear()}-${String(tzDate.getUTCMonth() + 1).padStart(2, '0')}`
-  const isAlltimeQuery = timeRange === 'all'
+  const modelPattern = dailyKeys
+    ? /^usage:[^:]+:model:daily:(.+):\d{4}-\d{2}-\d{2}$/
+    : timeRange === 'monthly'
+      ? /^usage:[^:]+:model:monthly:(.+):\d{4}-\d{2}$/
+      : /^usage:[^:]+:model:alltime:(.+)$/
 
   for (let i = 0; i < results.length; i++) {
     const [err, data] = results[i]
@@ -1234,42 +1168,9 @@ async function calculateKeyStats(keyId, timeRange, startDate, endDate) {
       continue
     }
 
-    const key = uniqueKeys[i]
-    let model = null
-    let isMonthly = false
-
-    // 提取模型名称
-    if (isAlltimeQuery) {
-      const alltimeMatch = key.match(alltimeKeyPattern)
-      if (alltimeMatch) {
-        model = alltimeMatch[1]
-      }
-    } else {
-      const dailyMatch = key.match(dailyKeyPattern)
-      const monthlyMatch = key.match(monthlyKeyPattern)
-
-      if (dailyMatch) {
-        model = dailyMatch[1]
-      } else if (monthlyMatch) {
-        model = monthlyMatch[1]
-        isMonthly = true
-      }
-    }
-
+    const model = uniqueKeys[i].match(modelPattern)?.[1]
     if (!model) {
       continue
-    }
-
-    // 日/月去重逻辑（alltime 不需要去重）
-    if (!isAlltimeQuery) {
-      // 跳过当前月的月数据（当前月用日数据更精确）
-      if (isMonthly && key.includes(`:${currentMonth}`)) {
-        continue
-      }
-      // 跳过非当前月的日数据（非当前月用月数据）
-      if (!isMonthly && !key.includes(`:${currentMonth}-`)) {
-        continue
-      }
     }
 
     if (!modelStatsMap.has(model)) {

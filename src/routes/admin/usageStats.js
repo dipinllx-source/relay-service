@@ -10,6 +10,7 @@ const openaiResponsesAccountService = require('../../services/account/openaiResp
 const droidAccountService = require('../../services/account/droidAccountService')
 const bedrockAccountService = require('../../services/account/bedrockAccountService')
 const redis = require('../../models/redis')
+const { usageDates, dailyModelKeys } = require('../../services/apiKeyUsageRange')
 const { authenticateAdmin } = require('../../middleware/auth')
 const logger = require('../../utils/logger')
 const CostCalculator = require('../../utils/costCalculator')
@@ -926,167 +927,65 @@ router.get('/api-keys/:keyId/model-stats', authenticateAdmin, async (req, res) =
       `📊 Getting model stats for API key: ${keyId}, period: ${period}, startDate: ${startDate}, endDate: ${endDate}`
     )
 
-    const _client = redis.getClientSafe()
     const today = redis.getDateStringInTimezone()
-    const tzDate = redis.getDateInTimezone()
-    const currentMonth = `${tzDate.getUTCFullYear()}-${String(tzDate.getUTCMonth() + 1).padStart(
-      2,
-      '0'
-    )}`
-
-    let searchPatterns = []
-
-    if (period === 'custom' && startDate && endDate) {
-      // 自定义日期范围，生成多个日期的搜索模式
-      const start = new Date(startDate)
-      const end = new Date(endDate)
-
-      // 确保日期范围有效
-      if (start > end) {
-        return res.status(400).json({ error: 'Start date must be before or equal to end date' })
-      }
-
-      // 限制最大范围为365天
-      const daysDiff = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1
-      if (daysDiff > 365) {
-        return res.status(400).json({ error: 'Date range cannot exceed 365 days' })
-      }
-
-      // 生成日期范围内所有日期的搜索模式
-      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        const dateStr = redis.getDateStringInTimezone(d)
-        searchPatterns.push(`usage:${keyId}:model:daily:*:${dateStr}`)
-      }
-
-      logger.info(
-        `📊 Custom date range patterns: ${searchPatterns.length} days from ${startDate} to ${endDate}`
-      )
+    const modelStatsMap = new Map()
+    const modelStats = []
+    let range = null
+    let results
+    if (period === 'monthly') {
+      const pattern = `usage:${keyId}:model:monthly:*:${today.slice(0, 7)}`
+      results = await redis.scanAndGetAllChunked(pattern)
     } else {
-      // 原有的预设期间逻辑
-      const pattern =
-        period === 'daily'
-          ? `usage:${keyId}:model:daily:*:${today}`
-          : `usage:${keyId}:model:monthly:*:${currentMonth}`
-      searchPatterns = [pattern]
-      logger.info(`📊 Preset period pattern: ${pattern}`)
+      const dates = usageDates(period, today, startDate, endDate)
+      if (!dates) {
+        return res.status(400).json({ error: 'Invalid date range (max 365 days)' })
+      }
+      range = { startDate: dates[0], endDate: dates[dates.length - 1] }
+      const byId = await dailyModelKeys([keyId], dates)
+      const keys = [...byId.get(keyId)]
+      const values = await redis.batchHgetallChunked(keys)
+      results = keys.map((key, index) => ({ key, data: values[index] }))
     }
 
-    // 汇总所有匹配的数据
-    const modelStatsMap = new Map()
-    const modelStats = [] // 定义结果数组
-
-    if (period === 'custom' && startDate && endDate) {
-      // 自定义日期范围，使用索引
-      const start = new Date(startDate)
-      const end = new Date(endDate)
-      const fetchPromises = []
-      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        const dateStr = redis.getDateStringInTimezone(d)
-        fetchPromises.push(
-          getUsageDataByIndex(
-            `usage:keymodel:daily:index:${dateStr}`,
-            `usage:{keyId}:model:daily:{model}:${dateStr}`,
-            `usage:*:model:daily:*:${dateStr}`
-          )
-        )
+    for (const { key, data } of results) {
+      if (!key.startsWith(`usage:${keyId}:model:`) || !data || !Object.keys(data).length) {
+        continue
       }
-      const allResults = await Promise.all(fetchPromises)
-      for (const results of allResults) {
-        for (const { key, data } of results) {
-          // 过滤出属于该 keyId 的记录
-          if (!key.startsWith(`usage:${keyId}:model:`)) {
-            continue
-          }
-          const match = key.match(/usage:.+:model:daily:(.+):\d{4}-\d{2}-\d{2}$/)
-          if (!match) {
-            continue
-          }
-          const model = match[1]
-          if (!modelStatsMap.has(model)) {
-            modelStatsMap.set(model, {
-              requests: 0,
-              inputTokens: 0,
-              outputTokens: 0,
-              cacheCreateTokens: 0,
-              cacheReadTokens: 0,
-              ephemeral5mTokens: 0,
-              ephemeral1hTokens: 0,
-              allTokens: 0,
-              realCostMicro: 0,
-              ratedCostMicro: 0,
-              hasStoredCost: false
-            })
-          }
-          const stats = modelStatsMap.get(model)
-          stats.requests += parseInt(data.requests) || 0
-          stats.inputTokens += parseInt(data.inputTokens) || 0
-          stats.outputTokens += parseInt(data.outputTokens) || 0
-          stats.cacheCreateTokens += parseInt(data.cacheCreateTokens) || 0
-          stats.cacheReadTokens += parseInt(data.cacheReadTokens) || 0
-          stats.ephemeral5mTokens += parseInt(data.ephemeral5mTokens) || 0
-          stats.ephemeral1hTokens += parseInt(data.ephemeral1hTokens) || 0
-          stats.allTokens += parseInt(data.allTokens) || 0
-          if ('realCostMicro' in data || 'ratedCostMicro' in data) {
-            stats.realCostMicro += parseInt(data.realCostMicro) || 0
-            stats.ratedCostMicro += parseInt(data.ratedCostMicro) || 0
-            stats.hasStoredCost = true
-          }
-        }
+      const match =
+        key.match(/^usage:[^:]+:model:daily:(.+):\d{4}-\d{2}-\d{2}$/) ||
+        key.match(/^usage:[^:]+:model:monthly:(.+):\d{4}-\d{2}$/)
+      if (!match) {
+        continue
       }
-    } else {
-      // 预设期间，使用索引
-      let results
-      if (period === 'daily') {
-        results = await getUsageDataByIndex(
-          `usage:keymodel:daily:index:${today}`,
-          `usage:{keyId}:model:daily:{model}:${today}`,
-          `usage:*:model:daily:*:${today}`
-        )
-      } else {
-        // monthly - 需要月度 keymodel 索引，暂时回退到 SCAN
-        const pattern = `usage:${keyId}:model:monthly:*:${currentMonth}`
-        results = await redis.scanAndGetAllChunked(pattern)
+      const model = match[1]
+      if (!modelStatsMap.has(model)) {
+        modelStatsMap.set(model, {
+          requests: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheCreateTokens: 0,
+          cacheReadTokens: 0,
+          ephemeral5mTokens: 0,
+          ephemeral1hTokens: 0,
+          allTokens: 0,
+          realCostMicro: 0,
+          ratedCostMicro: 0,
+          hasStoredCost: false
+        })
       }
-      for (const { key, data } of results) {
-        if (!key.startsWith(`usage:${keyId}:model:`)) {
-          continue
-        }
-        const match =
-          key.match(/usage:.+:model:daily:(.+):\d{4}-\d{2}-\d{2}$/) ||
-          key.match(/usage:.+:model:monthly:(.+):\d{4}-\d{2}$/)
-        if (!match) {
-          continue
-        }
-        const model = match[1]
-        if (!modelStatsMap.has(model)) {
-          modelStatsMap.set(model, {
-            requests: 0,
-            inputTokens: 0,
-            outputTokens: 0,
-            cacheCreateTokens: 0,
-            cacheReadTokens: 0,
-            ephemeral5mTokens: 0,
-            ephemeral1hTokens: 0,
-            allTokens: 0,
-            realCostMicro: 0,
-            ratedCostMicro: 0,
-            hasStoredCost: false
-          })
-        }
-        const stats = modelStatsMap.get(model)
-        stats.requests += parseInt(data.requests) || 0
-        stats.inputTokens += parseInt(data.inputTokens) || 0
-        stats.outputTokens += parseInt(data.outputTokens) || 0
-        stats.cacheCreateTokens += parseInt(data.cacheCreateTokens) || 0
-        stats.cacheReadTokens += parseInt(data.cacheReadTokens) || 0
-        stats.ephemeral5mTokens += parseInt(data.ephemeral5mTokens) || 0
-        stats.ephemeral1hTokens += parseInt(data.ephemeral1hTokens) || 0
-        stats.allTokens += parseInt(data.allTokens) || 0
-        if ('realCostMicro' in data || 'ratedCostMicro' in data) {
-          stats.realCostMicro += parseInt(data.realCostMicro) || 0
-          stats.ratedCostMicro += parseInt(data.ratedCostMicro) || 0
-          stats.hasStoredCost = true
-        }
+      const stats = modelStatsMap.get(model)
+      stats.requests += parseInt(data.requests) || 0
+      stats.inputTokens += parseInt(data.inputTokens) || 0
+      stats.outputTokens += parseInt(data.outputTokens) || 0
+      stats.cacheCreateTokens += parseInt(data.cacheCreateTokens) || 0
+      stats.cacheReadTokens += parseInt(data.cacheReadTokens) || 0
+      stats.ephemeral5mTokens += parseInt(data.ephemeral5mTokens) || 0
+      stats.ephemeral1hTokens += parseInt(data.ephemeral1hTokens) || 0
+      stats.allTokens += parseInt(data.allTokens) || 0
+      if ('realCostMicro' in data || 'ratedCostMicro' in data) {
+        stats.realCostMicro += parseInt(data.realCostMicro) || 0
+        stats.ratedCostMicro += parseInt(data.ratedCostMicro) || 0
+        stats.hasStoredCost = true
       }
     }
 
@@ -1141,87 +1040,13 @@ router.get('/api-keys/:keyId/model-stats', authenticateAdmin, async (req, res) =
       })
     }
 
-    // 如果没有找到模型级别的详细数据，尝试从汇总数据中生成展示
-    if (modelStats.length === 0) {
-      logger.info(
-        `📊 No detailed model stats found, trying to get aggregate data for API key ${keyId}`
-      )
-
-      // 尝试从API Keys列表中获取usage数据作为备选方案
-      try {
-        const apiKeys = await apiKeyService.getAllApiKeysFast()
-        const targetApiKey = apiKeys.find((key) => key.id === keyId)
-
-        if (targetApiKey && targetApiKey.usage) {
-          logger.info(
-            `📊 Found API key usage data from getAllApiKeys for ${keyId}:`,
-            targetApiKey.usage
-          )
-
-          // 从汇总数据创建展示条目
-          let usageData
-          if (period === 'custom' || period === 'daily') {
-            // 对于自定义或日统计，使用daily数据或total数据
-            usageData = targetApiKey.usage.daily || targetApiKey.usage.total
-          } else {
-            // 对于月统计，使用monthly数据或total数据
-            usageData = targetApiKey.usage.monthly || targetApiKey.usage.total
-          }
-
-          if (usageData && usageData.allTokens > 0) {
-            const usage = {
-              input_tokens: usageData.inputTokens || 0,
-              output_tokens: usageData.outputTokens || 0,
-              cache_creation_input_tokens: usageData.cacheCreateTokens || 0,
-              cache_read_input_tokens: usageData.cacheReadTokens || 0
-            }
-
-            // 如果有 ephemeral 5m/1h 拆分数据，添加 cache_creation 子对象以实现精确计费
-            const histEph5m = usageData.ephemeral5mTokens || 0
-            const histEph1h = usageData.ephemeral1hTokens || 0
-            if (histEph5m > 0 || histEph1h > 0) {
-              usage.cache_creation = {
-                ephemeral_5m_input_tokens: histEph5m,
-                ephemeral_1h_input_tokens: histEph1h
-              }
-            }
-
-            // 对于汇总数据，使用默认模型计算费用
-            const costData = CostCalculator.calculateCost(usage, 'claude-3-5-sonnet-20241022')
-
-            modelStats.push({
-              model: '总体使用 (历史数据)',
-              requests: usageData.requests || 0,
-              inputTokens: usageData.inputTokens || 0,
-              outputTokens: usageData.outputTokens || 0,
-              cacheCreateTokens: usageData.cacheCreateTokens || 0,
-              cacheReadTokens: usageData.cacheReadTokens || 0,
-              allTokens: usageData.allTokens || 0,
-              // 添加费用信息
-              costs: costData.costs,
-              formatted: costData.formatted,
-              pricing: costData.pricing,
-              usingDynamicPricing: costData.usingDynamicPricing
-            })
-
-            logger.info('📊 Generated display data from API key usage stats')
-          } else {
-            logger.info(`📊 No usage data found for period ${period} in API key data`)
-          }
-        } else {
-          logger.info(`📊 API key ${keyId} not found or has no usage data`)
-        }
-      } catch (error) {
-        logger.error('❌ Error fetching API key usage data:', error)
-      }
-    }
-
+    // 空区间保持为空，不能用当天或累计用量替代所选日期的明细。
     // 按总token数降序排列
     modelStats.sort((a, b) => b.allTokens - a.allTokens)
 
     logger.info(`📊 Returning ${modelStats.length} model stats for API key ${keyId}:`, modelStats)
 
-    return res.json({ success: true, data: modelStats })
+    return res.json({ success: true, data: modelStats, range })
   } catch (error) {
     logger.error('❌ Failed to get API key model stats:', error)
     return res

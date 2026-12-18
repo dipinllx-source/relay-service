@@ -286,6 +286,8 @@ class Application {
       // 🛡️ 归一化非对象 body，避免原始类型 JSON 触发下游 500
       this.app.use(normalizeBody)
       this.app.use(securityMiddleware)
+      // 🩺 上游健康：为深层 relay 代码提供请求上下文（API Key / 路径 / UA）
+      this.app.use(require('./services/upstreamHealthService').contextMiddleware)
 
       // 🎯 信任代理
       if (config.server.trustProxy) {
@@ -1145,6 +1147,14 @@ class Application {
     } catch (error) {
       logger.error('❌ Failed to start account usage refresh service:', error)
     }
+
+    // 🩺 上游健康：每天定时汇总前一天的上游异常，生成报表
+    try {
+      const upstreamHealthService = require('./services/upstreamHealthService')
+      upstreamHealthService.start()
+    } catch (error) {
+      logger.error('❌ Failed to start upstream health report scheduler:', error)
+    }
   }
 
   setupGracefulShutdown() {
@@ -1197,6 +1207,13 @@ class Application {
             logger.info('📊 Cost rank service stopped')
           } catch (error) {
             logger.error('❌ Error stopping cost rank service:', error)
+          }
+
+          // 停止上游健康报表定时任务
+          try {
+            require('./services/upstreamHealthService').stop()
+          } catch (error) {
+            logger.error('❌ Error stopping upstream health report scheduler:', error)
           }
 
           // 停止空闲账号用量刷新

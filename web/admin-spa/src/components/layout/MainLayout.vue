@@ -60,6 +60,30 @@
           </template>
           <a
             class="admin-nav__link admin-nav__dropdown-trigger"
+            :class="{ 'admin-nav__link--active': activeTab === 'monitor' }"
+            href="#"
+            @click.prevent="toggleDropdown('monitor')"
+            @mouseenter="openDropdown('monitor')"
+          >
+            可观测
+            <svg
+              aria-hidden="true"
+              class="admin-nav__caret"
+              :class="{ 'admin-nav__caret--open': activeDropdown === 'monitor' }"
+              viewBox="0 0 10 6"
+            >
+              <path
+                d="M1 1l4 4 4-4"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.4"
+              />
+            </svg>
+          </a>
+          <a
+            class="admin-nav__link admin-nav__dropdown-trigger"
             :class="{ 'admin-nav__link--active': activeTab === 'settings' }"
             href="#"
             @click.prevent="toggleDropdown('settings')"
@@ -166,6 +190,27 @@
           >
             <i class="fas fa-coins" />
             <span>模型价格</span>
+          </router-link>
+        </div>
+      </div>
+    </div>
+
+    <!-- Observability dropdown panel (Apple-style full-width) -->
+    <div
+      class="admin-dropdown"
+      :class="{ 'admin-dropdown--open': activeDropdown === 'monitor' }"
+      @mouseleave="closeDropdown"
+    >
+      <div class="admin-dropdown__inner">
+        <div class="admin-dropdown__section">
+          <div class="admin-dropdown__label">可观测</div>
+          <router-link class="admin-dropdown__link" to="/request-details" @click="closeDropdown">
+            <i class="fas fa-table" />
+            <span>请求明细</span>
+          </router-link>
+          <router-link class="admin-dropdown__link" to="/upstream-health" @click="closeDropdown">
+            <i class="fas fa-heartbeat" />
+            <span>上游健康</span>
           </router-link>
           <router-link class="admin-dropdown__link" to="/settings/https" @click="closeDropdown">
             <i class="fas fa-lock" />
@@ -525,8 +570,7 @@ const tabs = computed(() => {
   const baseTabs = [
     { key: 'dashboard', name: '看板', shortName: '看板', icon: 'fas fa-tachometer-alt' },
     { key: 'apiKeys', name: 'API Keys', shortName: 'API', icon: 'fas fa-key' },
-    { key: 'accounts', name: '账户管理', shortName: '账户', icon: 'fas fa-user-circle' },
-    { key: 'requestDetails', name: '请求明细', shortName: '明细', icon: 'fas fa-table' }
+    { key: 'accounts', name: '账户管理', shortName: '账户', icon: 'fas fa-user-circle' }
   ]
   if (authStore.oemSettings?.ldapEnabled) {
     baseTabs.push({
@@ -552,6 +596,7 @@ const tabRouteMap = computed(() => {
     apiKeys: '/api-keys',
     accounts: '/accounts',
     requestDetails: '/request-details',
+    upstreamHealth: '/upstream-health',
 
     settings: '/settings'
   }
@@ -559,8 +604,20 @@ const tabRouteMap = computed(() => {
   return m
 })
 
+// 「可观测」下拉包含的页面；需先于 tabRouteMap 前缀匹配，否则 /settings/https 会高亮「设置」
+const monitorPaths = [
+  '/request-details',
+  '/upstream-health',
+  '/settings/https',
+  '/settings/storage'
+]
+
 const initActiveTab = () => {
   const p = route.path
+  if (monitorPaths.some((mp) => p === mp || p.startsWith(mp + '/'))) {
+    activeTab.value = 'monitor'
+    return
+  }
   // 优先精确匹配；否则按前缀匹配子路径（如 /api-keys/deleted → apiKeys）
   let k = Object.keys(tabRouteMap.value).find((key) => tabRouteMap.value[key] === p)
   if (!k) {

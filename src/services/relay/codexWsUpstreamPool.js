@@ -254,6 +254,9 @@ function postViaWs(opts) {
         if (t === 'error') {
           const err = new Error((obj.error && obj.error.message) || 'codex ws upstream error')
           err.upstreamStatus = obj.status || 400
+          // 原始状态与错误体给上游健康统计用（过载等错误帧不带 status）
+          err.upstreamRawStatus = obj.status || null
+          err.upstreamError = obj.error || null
           failOuter(err)
           return
         }

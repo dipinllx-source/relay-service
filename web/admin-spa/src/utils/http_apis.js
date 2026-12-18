@@ -100,6 +100,24 @@ export const purgeRequestDetailBodyPreviewApi = (config) =>
 export const getRequestDetailApi = (requestId) =>
   request({ url: `/admin/request-details/${requestId}`, method: 'GET' })
 
+// 上游健康
+export const getUpstreamHealthOverviewApi = (days = 14) =>
+  request({ url: '/admin/upstream-health/overview', method: 'GET', params: { days } })
+export const getUpstreamHealthEventsApi = (params) =>
+  request({ url: '/admin/upstream-health/events', method: 'GET', params })
+export const clearUpstreamHealthEventsApi = () =>
+  request({ url: '/admin/upstream-health/events', method: 'DELETE' })
+export const getUpstreamHealthReportsApi = (limit = 60) =>
+  request({ url: '/admin/upstream-health/reports', method: 'GET', params: { limit } })
+export const getUpstreamHealthReportApi = (date) =>
+  request({ url: `/admin/upstream-health/reports/${date}`, method: 'GET' })
+export const generateUpstreamHealthReportApi = (date) =>
+  request({ url: `/admin/upstream-health/reports/${date}/generate`, method: 'POST' })
+export const getUpstreamHealthConfigApi = () =>
+  request({ url: '/admin/upstream-health/config', method: 'GET' })
+export const updateUpstreamHealthConfigApi = (data) =>
+  request({ url: '/admin/upstream-health/config', method: 'PUT', data })
+
 // 客户端
 export const getSupportedClientsApi = () =>
   request({ url: '/admin/supported-clients', method: 'GET' })

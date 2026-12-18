@@ -284,6 +284,15 @@ const clearErrorHistory = async (accountType, accountId) => {
   }
 }
 
+// 已在请求链路上直接埋点的账号类型；其余类型（Console / CCR / Droid / OpenAI-Responses 等）在这里兜底记录
+const HEALTH_INSTRUMENTED_ACCOUNT_TYPES = new Set([
+  'claude-official',
+  'claude',
+  'gemini',
+  'gemini-api',
+  'openai'
+])
+
 // 标记账户为临时不可用
 const markTempUnavailable = async (
   accountId,
@@ -292,6 +301,21 @@ const markTempUnavailable = async (
   customTtl = null,
   context = null
 ) => {
+  if (!HEALTH_INSTRUMENTED_ACCOUNT_TYPES.has(accountType)) {
+    try {
+      require('../services/upstreamHealthService')
+        .record({
+          platform: accountType || 'unknown',
+          channel: 'http',
+          accountId,
+          status: statusCode,
+          error: context && context.errorBody
+        })
+        .catch(() => {})
+    } catch (_) {
+      // 健康统计失败不影响暂停逻辑
+    }
+  }
   try {
     const errorType = classifyError(statusCode)
     if (!errorType) {

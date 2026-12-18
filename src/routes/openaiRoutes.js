@@ -9,6 +9,7 @@ const openaiAccountService = require('../services/account/openaiAccountService')
 const openaiResponsesAccountService = require('../services/account/openaiResponsesAccountService')
 const openaiResponsesRelayService = require('../services/relay/openaiResponsesRelayService')
 const codexWsUpstreamPool = require('../services/relay/codexWsUpstreamPool')
+const upstreamHealthService = require('../services/upstreamHealthService')
 const apiKeyService = require('../services/apiKeyService')
 const redis = require('../models/redis')
 const crypto = require('crypto')
@@ -485,6 +486,18 @@ const handleResponses = async (req, res) => {
         req._codexWsUpstream = true
       } catch (wsError) {
         logger.warn(`⚠️ Codex WS upstream failed, falling back to HTTP: ${wsError.message}`)
+        upstreamHealthService
+          .record({
+            platform: 'openai',
+            channel: 'ws-pool',
+            req,
+            accountId,
+            status: wsError.upstreamRawStatus || null,
+            code: (wsError.upstreamError && wsError.upstreamError.code) || wsError.code || null,
+            type: (wsError.upstreamError && wsError.upstreamError.type) || null,
+            message: wsError.message
+          })
+          .catch(() => {})
         upstream = null
       }
     }
@@ -567,6 +580,18 @@ const handleResponses = async (req, res) => {
         sessionHash,
         resetsInSeconds
       )
+
+      upstreamHealthService
+        .record({
+          platform: 'openai',
+          channel: isStream ? 'sse' : 'http',
+          req,
+          accountId,
+          status: 429,
+          error: errorData,
+          resetsInSeconds
+        })
+        .catch(() => {})
 
       // 返回错误响应给客户端
       const errorResponse = errorData || {
@@ -655,6 +680,17 @@ const handleResponses = async (req, res) => {
         )
       }
 
+      upstreamHealthService
+        .record({
+          platform: 'openai',
+          channel: isStream ? 'sse' : 'http',
+          req,
+          accountId,
+          status: unauthorizedStatus,
+          error: errorData
+        })
+        .catch(() => {})
+
       let errorResponse = errorData
       if (!errorResponse || typeof errorResponse !== 'object' || Buffer.isBuffer(errorResponse)) {
         const fallbackMessage =
@@ -679,6 +715,20 @@ const handleResponses = async (req, res) => {
         )
         await unifiedOpenAIScheduler.removeAccountRateLimit(accountId, 'openai')
       }
+    }
+
+    if (upstream.status >= 500) {
+      upstreamHealthService
+        .record({
+          platform: 'openai',
+          channel: isStream ? 'sse' : 'http',
+          req,
+          accountId,
+          status: upstream.status,
+          error: isStream ? null : upstream.data,
+          message: isStream ? `HTTP ${upstream.status}` : undefined
+        })
+        .catch(() => {})
     }
 
     res.status(upstream.status)
@@ -803,6 +853,24 @@ const handleResponses = async (req, res) => {
 
     // 处理解析出的事件
     const processSSEEvent = (eventData) => {
+      // 流内错误（error / response.failed / usage_limit_reached 等）：状态码是 200，只能在事件里识别
+      if (
+        eventData &&
+        (eventData.type === 'error' ||
+          eventData.type === 'response.failed' ||
+          (eventData.error && typeof eventData.error === 'object'))
+      ) {
+        upstreamHealthService
+          .record({
+            platform: 'openai',
+            channel: req._codexWsUpstream ? 'ws-pool' : 'sse',
+            req,
+            accountId,
+            error: eventData
+          })
+          .catch(() => {})
+      }
+
       // 检查是否是 response.completed 事件
       if (eventData.type === 'response.completed' && eventData.response) {
         // 从响应中获取真实的 model
@@ -938,6 +1006,17 @@ const handleResponses = async (req, res) => {
 
     upstream.data.on('error', (err) => {
       logger.error('Upstream stream error:', err)
+      upstreamHealthService
+        .record({
+          platform: 'openai',
+          channel: req._codexWsUpstream ? 'ws-pool' : 'sse',
+          req,
+          accountId,
+          category: 'network',
+          code: err && err.code,
+          message: (err && err.message) || 'upstream stream error'
+        })
+        .catch(() => {})
       if (!res.headersSent) {
         res.status(502).json({ error: { message: 'Upstream stream error' } })
       } else {
@@ -958,6 +1037,11 @@ const handleResponses = async (req, res) => {
     req.on('aborted', cleanup)
   } catch (error) {
     logger.error('Proxy to ChatGPT codex/responses failed:', error)
+    if (upstreamHealthService.isUpstreamError(error)) {
+      upstreamHealthService
+        .record({ platform: 'openai', channel: 'http', req, accountId, error })
+        .catch(() => {})
+    }
     // 优先使用主动设置的 statusCode，然后是上游响应的状态码，最后默认 500
     const status = error.statusCode || error.response?.status || 500
 

@@ -30,6 +30,7 @@ const upstreamErrorHelper = require('../utils/upstreamErrorHelper')
 const { createRequestDetailMeta } = require('../utils/requestDetailHelper')
 const { resolveGeminiUsageTokens } = require('../utils/geminiUsage')
 const { mapGeminiFinishReason, geminiPartsToOpenaiMessage } = require('../utils/geminiOpenaiTools')
+const upstreamHealthService = require('../services/upstreamHealthService')
 
 // 处理 Gemini 上游错误，标记账户为临时不可用
 const handleGeminiUpstreamError = async (
@@ -38,8 +39,20 @@ const handleGeminiUpstreamError = async (
   accountType,
   sessionHash,
   headers,
-  disableAutoProtection = false
+  disableAutoProtection = false,
+  error = null
 ) => {
+  if (errorStatus || error) {
+    upstreamHealthService
+      .record({
+        platform: accountType === 'gemini-api' ? 'gemini-api' : 'gemini',
+        channel: 'http',
+        accountId,
+        status: errorStatus,
+        error
+      })
+      .catch(() => {})
+  }
   if (!accountId || !errorStatus) {
     return
   }
@@ -813,7 +826,8 @@ async function handleMessages(req, res) {
       accountType,
       sessionHash,
       error.response?.headers,
-      account?.disableAutoProtection
+      account?.disableAutoProtection,
+      error
     )
 
     // 返回错误响应
@@ -1816,7 +1830,8 @@ async function handleGenerateContent(req, res) {
       accountType,
       sessionHash,
       error.response?.headers,
-      account?.disableAutoProtection
+      account?.disableAutoProtection,
+      error
     )
     res.status(500).json({
       error: {
@@ -2214,7 +2229,8 @@ async function handleStreamGenerateContent(req, res) {
       accountType,
       sessionHash,
       error.response?.headers,
-      account?.disableAutoProtection
+      account?.disableAutoProtection,
+      error
     )
 
     if (!res.headersSent) {
@@ -2520,7 +2536,8 @@ async function handleStandardGenerateContent(req, res) {
       accountType,
       sessionHash,
       error.response?.headers,
-      account?.disableAutoProtection
+      account?.disableAutoProtection,
+      error
     )
 
     res.status(500).json({
@@ -3010,7 +3027,8 @@ async function handleStandardStreamGenerateContent(req, res) {
       accountType,
       sessionHash,
       error.response?.headers,
-      account?.disableAutoProtection
+      account?.disableAutoProtection,
+      error
     )
 
     if (!res.headersSent) {

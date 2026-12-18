@@ -28,6 +28,7 @@ const {
   extractCodexUsageHeaders,
   extractCodexUsageFromRateLimitsEvent
 } = require('../../utils/codexUsageHeaders')
+const upstreamHealthService = require('../upstreamHealthService')
 const {
   updateRateLimitCounters,
   buildRateLimitInfo,
@@ -232,6 +233,35 @@ async function handleConnection(clientWs, req) {
   let idleTimer = null
   let rateLimitInfo = null
   let sessionHash = null
+  // 同一轮（一次 response.create）里同类异常只记一次：error 帧与 response.failed 帧成对出现
+  let turnHealthSeen = new Set()
+
+  const recordHealth = (fields = {}) => {
+    const status =
+      fields.status ||
+      (/Unexpected server response: (\d{3})/.exec(fields.message || '') || [])[1] ||
+      null
+    const category = fields.category || upstreamHealthService.classify({ ...fields, status })
+    if (!category || turnHealthSeen.has(category)) {
+      return
+    }
+    turnHealthSeen.add(category)
+    upstreamHealthService
+      .record({
+        ...fields,
+        status,
+        category,
+        platform: 'openai',
+        channel: 'ws',
+        req: null,
+        apiKey: apiKeyData,
+        accountId: accountIdHolder.id,
+        model: lastModel,
+        path: req.url,
+        userAgent: req.headers && req.headers['user-agent']
+      })
+      .catch(() => {})
+  }
 
   const touch = () => {
     if (idleTimer) clearTimeout(idleTimer)
@@ -317,6 +347,9 @@ async function handleConnection(clientWs, req) {
     } catch (_) {
       return
     }
+    if (d.type === 'error' || d.type === 'response.failed') {
+      recordHealth(upstreamHealthService.describeError(d))
+    }
     if (d.type === 'codex.rate_limits') {
       const rl = d.rate_limits || {}
       // WS 下额度只在这一帧里下发（codex.response.metadata 不含 x-codex-primary-*），必须在此写回快照
@@ -330,6 +363,12 @@ async function handleConnection(clientWs, req) {
       }
       if (rl.limit_reached && accountIdHolder.id) {
         const reset = rl.primary?.reset_after_seconds || rl.secondary?.reset_after_seconds || null
+        recordHealth({
+          category: 'rate_limit',
+          code: 'limit_reached',
+          message: 'codex.rate_limits: limit_reached',
+          resetsInSeconds: reset
+        })
         logger.warn(`🚫 Codex WS upstream reports limit_reached for account ${accountIdHolder.id}`)
         try {
           await unifiedOpenAIScheduler.markAccountRateLimited(
@@ -442,6 +481,7 @@ async function handleConnection(clientWs, req) {
 
     upstream.on('error', (error) => {
       logger.error(`Codex WS upstream error: ${error.message}`)
+      recordHealth({ code: error.code, message: error.message })
       if (!upstreamReady) {
         try {
           clientWs.close(1011, 'upstream connect failed')
@@ -456,6 +496,7 @@ async function handleConnection(clientWs, req) {
 
   clientWs.on('message', (data, isBinary) => {
     touch()
+    turnHealthSeen = new Set()
     // 形状改写在入口做一次，排队与直发都用同一份字节，避免两条路径不一致。
     const out = isBinary ? data : toInBandInstructions(data)
     if (!upstreamReady) {

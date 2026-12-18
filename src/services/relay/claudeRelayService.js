@@ -21,6 +21,7 @@ const { isStreamWritable } = require('../../utils/streamHelper')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
 const createClaudeSseDiagnostics = require('../../utils/claudeSseDiagnostics')
 const metadataUserIdHelper = require('../../utils/metadataUserIdHelper')
+const upstreamHealthService = require('../upstreamHealthService')
 const {
   getHttpsAgentForStream,
   getHttpsAgentForNonStream,
@@ -1204,6 +1205,17 @@ class ClaudeRelayService {
 
       // 检查响应是否为限流错误或认证错误
       if (response.statusCode !== 200 && response.statusCode !== 201) {
+        upstreamHealthService
+          .record({
+            platform: 'claude',
+            channel: 'http',
+            apiKey: apiKeyData,
+            accountId,
+            status: response.statusCode,
+            error: response.body,
+            model: requestBody && requestBody.model
+          })
+          .catch(() => {})
         let isRateLimited = false
         let rateLimitResetTimestamp = null
         let dedicatedRateLimitMessage = null
@@ -3730,6 +3742,17 @@ class ClaudeRelayService {
 
         // 错误响应处理
         if (res.statusCode !== 200) {
+          upstreamHealthService
+            .record({
+              platform: 'claude',
+              channel: 'sse',
+              accountId,
+              accountName: account && account.name,
+              status: res.statusCode,
+              message: `HTTP ${res.statusCode}`,
+              model: body && body.model
+            })
+            .catch(() => {})
           if (res.statusCode === 429) {
             // 💰 先读取完整 body 以区分 "Extra usage required" 和真正的限流
             const bodyChunks429 = []
@@ -4449,6 +4472,20 @@ class ClaudeRelayService {
                       // 重置当前数据，准备接收下一个
                       currentUsageData = {}
                     }
+                  }
+
+                  // 流内错误事件（overloaded_error / rate_limit_error 等，HTTP 状态仍是 200）
+                  if (data.type === 'error') {
+                    upstreamHealthService
+                      .record({
+                        platform: 'claude',
+                        channel: 'sse',
+                        accountId,
+                        accountName: account && account.name,
+                        error: data,
+                        model: body && body.model
+                      })
+                      .catch(() => {})
                   }
 
                   // 检查是否有限流错误

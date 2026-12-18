@@ -23,6 +23,7 @@ const SettingsView = () => import('@/views/SettingsView.vue')
 const ApiStatsView = () => import('@/views/ApiStatsView.vue')
 
 const RequestDetailsView = () => import('@/views/RequestDetailsView.vue')
+const UpstreamHealthView = () => import('@/views/UpstreamHealthView.vue')
 const NotFoundView = () => import('@/views/NotFoundView.vue')
 
 const routes = [
@@ -214,6 +215,18 @@ const routes = [
         path: '',
         name: 'RequestDetails',
         component: RequestDetailsView
+      }
+    ]
+  },
+  {
+    path: '/upstream-health',
+    component: MainLayout,
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: '',
+        name: 'UpstreamHealth',
+        component: UpstreamHealthView
       }
     ]
   },

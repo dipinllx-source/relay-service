@@ -286,6 +286,15 @@ const config = {
     maxTotalCostLimit: parseFloat(process.env.QUOTA_CARD_MAX_TOTAL_COST_LIMIT) || 1000 // 最大总额度（美元）
   },
 
+  // 🩺 上游健康：记录被上游限流 / 过载 / 5xx / 超时 / 鉴权失败等异常，每天定时生成前一天的异常报表。
+  //    明细保留条数与报表保留天数也可在管理端「上游健康」页修改（保存在 Redis，优先于这里的默认值）
+  upstreamHealth: {
+    enabled: process.env.UPSTREAM_HEALTH_ENABLED !== 'false',
+    maxEvents: parseInt(process.env.UPSTREAM_HEALTH_MAX_EVENTS) || 500, // 异常明细保留条数（10-10000）
+    reportRetentionDays: parseInt(process.env.UPSTREAM_HEALTH_REPORT_RETENTION_DAYS) || 90, // 每日报表保留天数（1-365）
+    reportCron: process.env.UPSTREAM_HEALTH_REPORT_CRON || '5 0 * * *' // 生成前一天报表的时间（按 TZ / system.timezone）
+  },
+
   // ⏱️ 上游错误自动暂停配置
   // 说明：此处是全局默认值。Claude 官方 OAuth 账号可在后台做账号级 503/5xx 覆盖，
   // 且可通过账号设置禁用 temp_unavailable（账号级策略优先于全局默认值）。

@@ -8,6 +8,7 @@ const unifiedOpenAIScheduler = require('../services/scheduler/unifiedOpenAISched
 const openaiAccountService = require('../services/account/openaiAccountService')
 const openaiResponsesAccountService = require('../services/account/openaiResponsesAccountService')
 const openaiResponsesRelayService = require('../services/relay/openaiResponsesRelayService')
+const codexWsUpstreamPool = require('../services/relay/codexWsUpstreamPool')
 const apiKeyService = require('../services/apiKeyService')
 const redis = require('../models/redis')
 const crypto = require('crypto')
@@ -465,16 +466,41 @@ const handleResponses = async (req, res) => {
       ? 'https://chatgpt.com/backend-api/codex/responses/compact'
       : 'https://chatgpt.com/backend-api/codex/responses'
 
+    // 服务端侧连接亲和性：同一会话复用一条上游 WS，使采样落在同一副本。
+    // 客户端说什么协议不影响这里——OpenClaw 等 completions 客户端同样受益。
+    // 任何失败都回退 HTTP，保证无功能回归。
+    if (isStream && !isCompactRoute && codexWsUpstreamPool.isEnabled()) {
+      try {
+        upstream = await codexWsUpstreamPool.postViaWs({
+          accountId,
+          // completions 转换链路不产出 prompt_cache_key，会话键会落空。
+          // 退到 API key 维度，避免同账号所有用户共用一条连接而互相串行。
+          sessionKey: sessionHash || sessionId || `key:${apiKeyData.id}`,
+          accessToken,
+          proxy,
+          clientHeaders: req.headers,
+          body: req.body,
+          timeoutMs: config.requestTimeout || 600000
+        })
+        req._codexWsUpstream = true
+      } catch (wsError) {
+        logger.warn(`⚠️ Codex WS upstream failed, falling back to HTTP: ${wsError.message}`)
+        upstream = null
+      }
+    }
+
     // 根据 stream 参数决定请求类型
-    if (isStream) {
-      // 流式请求
-      upstream = await axios.post(codexEndpoint, req.body, {
-        ...axiosConfig,
-        responseType: 'stream'
-      })
-    } else {
-      // 非流式请求
-      upstream = await axios.post(codexEndpoint, req.body, axiosConfig)
+    if (!upstream) {
+      if (isStream) {
+        // 流式请求
+        upstream = await axios.post(codexEndpoint, req.body, {
+          ...axiosConfig,
+          responseType: 'stream'
+        })
+      } else {
+        // 非流式请求
+        upstream = await axios.post(codexEndpoint, req.body, axiosConfig)
+      }
     }
 
     const codexUsageSnapshot = extractCodexUsageHeaders(upstream.headers)

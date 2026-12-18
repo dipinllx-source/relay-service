@@ -24,7 +24,10 @@ const ProxyHelper = require('../../utils/proxyHelper')
 const codexTurnState = require('../../utils/codexTurnState')
 const redis = require('../../models/redis')
 const { extractOpenAICacheReadTokens, createRequestDetailMeta } = require('../../utils/requestDetailHelper')
-const { extractCodexUsageHeaders } = require('../../utils/codexUsageHeaders')
+const {
+  extractCodexUsageHeaders,
+  extractCodexUsageFromRateLimitsEvent
+} = require('../../utils/codexUsageHeaders')
 const {
   updateRateLimitCounters,
   buildRateLimitInfo,
@@ -34,7 +37,14 @@ const { buildRelayOutboundIdentityHeaders } = require('../../utils/codexClientId
 const codexClientVersion = require('../../utils/codexClientVersion')
 
 const UPSTREAM_URL = 'wss://chatgpt.com/backend-api/codex/responses'
-const WS_PATHS = new Set(['/openai/responses', '/openai/v1/responses'])
+// OpenClaw 的 resolveCodexUrl() 对不以 /codex 或 /codex/responses 结尾的 baseUrl
+// 一律追加 /codex/responses，无法通过配置绕过，因此这里提供别名路径。
+const WS_PATHS = new Set([
+  '/openai/responses',
+  '/openai/v1/responses',
+  '/openai/codex/responses',
+  '/openai/v1/codex/responses'
+])
 const MAX_PAYLOAD = 64 * 1024 * 1024
 const UPSTREAM_HANDSHAKE_TIMEOUT_MS = 30000
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -76,16 +86,52 @@ function bearerOf(req) {
   return m ? m[1].trim() : null
 }
 
+// 优先 body.prompt_cache_key：OpenClaw 的 buildCodexWebSocketHeaders 把 session_id
+// 头设成 per-request 的 requestId，用它做粘滞键会导致每请求换号。
+// Codex Desktop 实测不发 session_id 头，且 prompt_cache_key == session_id，
+// 因此调整优先级对 Desktop 无回归。
 function sessionKeyOf(headers, body) {
   return (
-    headers['session_id'] ||
-    headers['x-session-id'] ||
-    headers['x-codex-window-id'] ||
     body?.prompt_cache_key ||
+    headers['x-codex-window-id'] ||
     body?.session_id ||
     body?.conversation_id ||
+    headers['session_id'] ||
+    headers['x-session-id'] ||
     null
   )
+}
+
+/**
+ * 把顶层 instructions 搬进 input[0] 的 developer 消息。
+ *
+ * 实测（同一 WS 连接、同一系统提示与工具集、8 轮增长会话）：
+ *   顶层 instructions + 顶层 tools  → 聚合 29.9%，cached 第 4 轮才建立
+ *   instructions 入 developer 消息  → 聚合 82.5%，cached 第 2 轮即建立
+ *   完整 in-band（tools 也转 additional_tools）→ 82.6%，与上一行无差异
+ * 所以只搬 instructions，tools / tool_choice / parallel_tool_calls 原样留顶层，
+ * 避免标准 function schema 与 Codex namespace 工具树之间的结构转换风险。
+ *
+ * 真实 Codex Desktop 本就不发顶层 instructions（指令在 input[1]），此函数对其为空操作。
+ * 不生成随机 id：同一 instructions 必须产出逐字节相同的消息，否则前缀漂移反而更差。
+ */
+function toInBandInstructions(data) {
+  let body
+  try {
+    body = JSON.parse(data.toString())
+  } catch (_) {
+    return data
+  }
+  if (!body || body.type !== 'response.create') return data
+  const ins = body.instructions
+  if (typeof ins !== 'string' || !ins.trim()) return data
+  if (!Array.isArray(body.input)) return data
+  body.input = [
+    { type: 'message', role: 'developer', content: [{ type: 'input_text', text: ins }] },
+    ...body.input
+  ]
+  delete body.instructions
+  return Buffer.from(JSON.stringify(body), 'utf8')
 }
 
 function buildUpstreamHeaders(req, accessToken, accountId) {
@@ -273,6 +319,15 @@ async function handleConnection(clientWs, req) {
     }
     if (d.type === 'codex.rate_limits') {
       const rl = d.rate_limits || {}
+      // WS 下额度只在这一帧里下发（codex.response.metadata 不含 x-codex-primary-*），必须在此写回快照
+      const usageSnap = extractCodexUsageFromRateLimitsEvent(d)
+      if (usageSnap && accountIdHolder.id) {
+        try {
+          await openaiAccountService.updateCodexUsageSnapshot(accountIdHolder.id, usageSnap)
+        } catch (error) {
+          logger.error(`Codex WS usage snapshot update failed: ${error.message}`)
+        }
+      }
       if (rl.limit_reached && accountIdHolder.id) {
         const reset = rl.primary?.reset_after_seconds || rl.secondary?.reset_after_seconds || null
         logger.warn(`🚫 Codex WS upstream reports limit_reached for account ${accountIdHolder.id}`)
@@ -401,12 +456,14 @@ async function handleConnection(clientWs, req) {
 
   clientWs.on('message', (data, isBinary) => {
     touch()
+    // 形状改写在入口做一次，排队与直发都用同一份字节，避免两条路径不一致。
+    const out = isBinary ? data : toInBandInstructions(data)
     if (!upstreamReady) {
-      pending.push([data, isBinary])
+      pending.push([out, isBinary])
       if (pending.length === 1) {
         let body = null
         try {
-          body = JSON.parse(data.toString())
+          body = JSON.parse(out.toString())
         } catch (_) {}
         openUpstream(body).catch((error) => {
           logger.error(`Codex WS account/upstream setup failed: ${error.message}`)
@@ -421,14 +478,14 @@ async function handleConnection(clientWs, req) {
     }
     if (!isBinary) {
       try {
-        const b = JSON.parse(data.toString())
+        const b = JSON.parse(out.toString())
         if (b.model) lastModel = b.model
         if (b.service_tier) lastServiceTier = b.service_tier
       } catch (_) {}
     }
     if (upstream && upstream.readyState === WebSocket.OPEN) {
       try {
-        upstream.send(data, { binary: isBinary })
+        upstream.send(out, { binary: isBinary })
       } catch (error) {
         logger.error(`Codex WS upstream send failed: ${error.message}`)
       }
@@ -493,4 +550,4 @@ function handleUpgrade(req, socket, head) {
   return true
 }
 
-module.exports = { handleUpgrade, isWsResponsesPath, UPSTREAM_URL }
+module.exports = { handleUpgrade, isWsResponsesPath, toInBandInstructions, UPSTREAM_URL }

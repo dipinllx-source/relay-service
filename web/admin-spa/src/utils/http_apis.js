@@ -118,6 +118,24 @@ export const getUpstreamHealthConfigApi = () =>
 export const updateUpstreamHealthConfigApi = (data) =>
   request({ url: '/admin/upstream-health/config', method: 'PUT', data })
 
+// 上游健康 · 缓存命中
+export const getCacheHitOverviewApi = (days = 14) =>
+  request({ url: '/admin/upstream-health/cache/overview', method: 'GET', params: { days } })
+export const getCacheHitRecordsApi = (params) =>
+  request({ url: '/admin/upstream-health/cache/records', method: 'GET', params })
+export const clearCacheHitRecordsApi = () =>
+  request({ url: '/admin/upstream-health/cache/records', method: 'DELETE' })
+export const getCacheHitReportsApi = (limit = 60) =>
+  request({ url: '/admin/upstream-health/cache/reports', method: 'GET', params: { limit } })
+export const getCacheHitReportApi = (date) =>
+  request({ url: `/admin/upstream-health/cache/reports/${date}`, method: 'GET' })
+export const generateCacheHitReportApi = (date) =>
+  request({ url: `/admin/upstream-health/cache/reports/${date}/generate`, method: 'POST' })
+export const getCacheHitConfigApi = () =>
+  request({ url: '/admin/upstream-health/cache/config', method: 'GET' })
+export const updateCacheHitConfigApi = (data) =>
+  request({ url: '/admin/upstream-health/cache/config', method: 'PUT', data })
+
 // 客户端
 export const getSupportedClientsApi = () =>
   request({ url: '/admin/supported-clients', method: 'GET' })

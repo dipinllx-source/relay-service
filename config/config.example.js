@@ -295,6 +295,15 @@ const config = {
     reportCron: process.env.UPSTREAM_HEALTH_REPORT_CRON || '5 0 * * *' // 生成前一天报表的时间（按 TZ / system.timezone）
   },
 
+  // 💾 缓存命中统计（上游健康模块的一部分）：记录每个请求的提示词缓存命中情况，每天定时生成前一天的命中率报表。
+  //    命中率 = 缓存读取 ÷（未缓存输入 + 缓存写入 + 缓存读取）。明细条数与报表天数也可在管理端修改（Redis 优先）
+  cacheStats: {
+    enabled: process.env.CACHE_STATS_ENABLED !== 'false',
+    maxRecords: parseInt(process.env.CACHE_STATS_MAX_RECORDS) || 500, // 请求明细保留条数（10-10000）
+    reportRetentionDays: parseInt(process.env.CACHE_STATS_REPORT_RETENTION_DAYS) || 90, // 每日报表保留天数（1-365）
+    reportCron: process.env.CACHE_STATS_REPORT_CRON || '5 0 * * *' // 生成前一天报表的时间
+  },
+
   // ⏱️ 上游错误自动暂停配置
   // 说明：此处是全局默认值。Claude 官方 OAuth 账号可在后台做账号级 503/5xx 覆盖，
   // 且可通过账号设置禁用 temp_unavailable（账号级策略优先于全局默认值）。

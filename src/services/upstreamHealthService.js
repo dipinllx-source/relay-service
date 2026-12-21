@@ -975,6 +975,7 @@ module.exports = {
   runDailyReport,
   isValidDate,
   shiftDate,
+  resolveAccountNames,
   start,
   stop
 }

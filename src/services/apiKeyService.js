@@ -7,6 +7,7 @@ const serviceRatesService = require('./serviceRatesService')
 const requestDetailService = require('./requestDetailService')
 const { isClaudeFamilyModel } = require('../utils/modelHelper')
 const { finalizeRequestDetailMeta } = require('../utils/requestDetailHelper')
+const cacheHitStatsService = require('./cacheHitStatsService')
 
 const ACCOUNT_TYPE_CONFIG = {
   claude: { prefix: 'claude:account:' },
@@ -1671,6 +1672,15 @@ class ApiKeyService {
       }
 
       await redis.addUsageRecord(keyId, usageRecord)
+      // 💾 缓存命中统计（异步、不阻塞、不抛错）
+      cacheHitStatsService
+        .record({
+          keyId,
+          keyName: keyData && keyData.name,
+          usageRecord,
+          requestMeta: finalizedRequestMeta
+        })
+        .catch(() => {})
       this._captureRequestDetail(keyId, usageRecord, finalizedRequestMeta).catch((captureError) => {
         logger.warn(`⚠️ Failed to schedule request detail capture: ${captureError.message}`)
       })
@@ -1938,6 +1948,15 @@ class ApiKeyService {
       }
 
       await redis.addUsageRecord(keyId, usageRecord)
+      // 💾 缓存命中统计（异步、不阻塞、不抛错）
+      cacheHitStatsService
+        .record({
+          keyId,
+          keyName: keyData && keyData.name,
+          usageRecord,
+          requestMeta: finalizedRequestMeta
+        })
+        .catch(() => {})
       this._captureRequestDetail(keyId, usageRecord, finalizedRequestMeta).catch((captureError) => {
         logger.warn(`⚠️ Failed to schedule request detail capture: ${captureError.message}`)
       })

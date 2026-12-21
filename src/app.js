@@ -1155,6 +1155,14 @@ class Application {
     } catch (error) {
       logger.error('❌ Failed to start upstream health report scheduler:', error)
     }
+
+    // 💾 缓存命中统计：每天定时汇总前一天的命中率，生成报表
+    try {
+      const cacheHitStatsService = require('./services/cacheHitStatsService')
+      cacheHitStatsService.start()
+    } catch (error) {
+      logger.error('❌ Failed to start cache hit report scheduler:', error)
+    }
   }
 
   setupGracefulShutdown() {
@@ -1207,6 +1215,13 @@ class Application {
             logger.info('📊 Cost rank service stopped')
           } catch (error) {
             logger.error('❌ Error stopping cost rank service:', error)
+          }
+
+          // 停止缓存命中报表定时任务
+          try {
+            require('./services/cacheHitStatsService').stop()
+          } catch (error) {
+            logger.error('❌ Error stopping cache hit report scheduler:', error)
           }
 
           // 停止上游健康报表定时任务

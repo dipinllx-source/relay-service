@@ -50,7 +50,12 @@ const request = async (config) => {
       404: '请求的资源不存在',
       500: '服务器内部错误'
     }
-    return { success: false, message: messages[status] || error.message || '请求失败' }
+    return {
+      success: false,
+      message: messages[status] || error.message || '请求失败',
+      // 没有收到响应（超时 / 连接中断）：调用方可据此区分「服务端拒绝」与「结果未知」
+      networkError: !error.response
+    }
   }
 }
 

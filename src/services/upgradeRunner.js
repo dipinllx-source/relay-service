@@ -293,23 +293,89 @@ async function preflight(targetTag) {
 }
 
 // ── 流水线（4.1、4.4）────────────────────────────────────────────
+//
+// 异步化（fix-upgrade-http-timeout）：
+//   原先 POST /admin/upgrade 要等 checkout → npm install → 前端构建全部跑完才返回，
+//   2 核机器上约 33 秒，超过管理端 axios 的 30 秒超时，升级其实成功却被页面判为失败。
+//   现在拆成两段：
+//     beginUpgrade  —— 同步：快速拒绝、拿锁、初始化状态、预检（几百毫秒），失败直接返回 4xx
+//     runPipeline   —— 后台：fetch、计划步骤、checkout、依赖、构建、重启
+//   startUpgrade 只等第一段，随即返回 202；进度经 GET /admin/upgrade/status（Redis）查询。
+//   performUpgrade 保留同步语义（两段都等完），供脚本与测试复用。
 
 /**
- * 执行升级。成功时以 process.exit(0) 结束进程（由 systemd 拉起新代码）。
- * 任一前置步骤失败：中止、不重启、服务继续以旧版本运行。
+ * 快速拒绝：不拿锁、不写状态。
+ * 「已是该版本」这类根本没开始的请求不应覆盖 upgrade:last_run 里上一次真实升级的记录
+ * （例如页面误报超时后用户点「重试」，会把刚成功的那次记录冲掉）。
  */
-async function performUpgrade(targetTag, meta = {}) {
-  const token = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+function quickReject(targetTag) {
+  if (typeof targetTag !== 'string' || !upgradeService.TAG_RE.test(targetTag)) {
+    const e = new Error(`非法的目标版本: ${targetTag}`)
+    e.statusCode = 400
+    throw e
+  }
+  const current = upgradeService.getCurrentVersion()
+  if (upgradeService.compareSemver(current, targetTag.replace(/^v/, '')) === 0) {
+    const e = new Error(`已是该版本: ${current}`)
+    e.statusCode = 400
+    e.alreadyCurrent = true
+    throw e
+  }
+}
 
+/** 失败收尾：必要时回退工作区、落盘失败状态、释放锁。不抛异常。 */
+async function finalizeFailure(ctx, err) {
+  const { state, token } = ctx
+  // 流水线原子性回退：若已切到目标 tag 但后续步骤失败，回退工作区到起始 ref，
+  // 确保进程即便之后被 systemd 重启也仍加载旧版本代码（D9 的必要保障）。
+  if (ctx.checkedOut && ctx.originRef) {
+    try {
+      await upgradeService.git(['checkout', '--detach', ctx.originRef], 60000)
+      logger.warn(`⬆️ Upgrade failed: 工作区已回退到 ${ctx.originRef.slice(0, 7)}（旧版本）`)
+      const idx = state.steps.findIndex((x) => x.name === 'checkout')
+      if (idx >= 0) {
+        state.steps[idx].status = 'reverted'
+      }
+      state.result = 'failed_reverted_to_previous'
+    } catch (revErr) {
+      logger.error(`❌ Upgrade 回退失败，工作区可能停在坏版本: ${revErr.message}`)
+      state.result = 'failed_revert_error'
+      state.revertError = revErr.message
+    }
+  }
+  // 预检阻断时把逐文件判定结果一并落盘（state 在预检前已就位，恒可写）
+  if (err && err.findings && !state.preflightFindings) {
+    state.preflightFindings = { files: err.findings, stashRef: null }
+  }
+  state.status = 'failed'
+  state.error = err.message
+  if (!state.result || state.result === 'running') {
+    state.result = 'failed_service_unchanged'
+  }
+  state.finishedAt = new Date().toISOString()
+  await saveState(state)
+  await releaseLock(token)
+  logger.error(`❌ Upgrade failed (服务仍运行旧版本): ${err.message}`)
+}
+
+/**
+ * 第一段（同步）：快速拒绝 → 拿锁 → 初始化状态 → 预检。
+ * 任一失败抛出带 statusCode 的错误；预检失败会落盘状态并释放锁。
+ * @returns {Promise<Object>} 交给 runPipeline 的上下文
+ */
+async function beginUpgrade(targetTag, meta = {}) {
+  quickReject(targetTag)
+
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   if (!(await acquireLock(token))) {
     const e = new Error('已有升级正在进行中')
     e.statusCode = 409
+    e.alreadyRunning = true
     throw e
   }
 
-  // 预检可观测性（本变更 D5）：状态在拿到锁之后、预检之前就初始化并落盘，
-  // 使四类预检失败（非法 tag / 远端无此 tag / 工作区需人介入 / 已是该版本）
-  // 都能写进 upgrade:last_run，而不是留着上一次的记录。
+  // 预检可观测性（D5）：状态在拿到锁之后、预检之前就初始化并落盘，
+  // 使预检失败（远端无此 tag / 工作区需人介入）能写进 upgrade:last_run。
   const state = {
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -327,18 +393,34 @@ async function performUpgrade(targetTag, meta = {}) {
   }
   await saveState(state)
 
-  // 流水线原子性：记录起始 ref；checkout 后若后续步骤失败需回退，
-  // 保证「服务继续以旧版本运行」的承诺不被破坏（工作区不会停在坏版本）。
-  let checkedOut = false
-  let originRef = null
+  const ctx = { state, token, targetTag, checkedOut: false, originRef: null, current: null }
   try {
     const { current, target, findings, stashRef } = await preflight(targetTag)
     state.preflightFindings = { files: findings, stashRef }
+    state.fromVersion = current
+    state.toVersion = target
+    state.status = 'running'
+    await saveState(state)
+    ctx.current = current
+    return ctx
+  } catch (err) {
+    await finalizeFailure(ctx, err)
+    throw err
+  }
+}
 
+/**
+ * 第二段（可后台）：fetch → 计划步骤 → checkout → 依赖 → 构建 → 决定重启。
+ * 成功且需要重启时安排 process.exit(0)（D6）；失败回退并落盘，然后抛出。
+ */
+async function runPipeline(ctx) {
+  const { state, token, targetTag, current } = ctx
+  const target = state.toVersion
+  try {
     try {
-      originRef = (await upgradeService.git(['rev-parse', 'HEAD'])).trim()
+      ctx.originRef = (await upgradeService.git(['rev-parse', 'HEAD'])).trim()
     } catch (_e) {
-      originRef = null
+      ctx.originRef = null
     }
 
     // 计划步骤（与提示展示同一份数据）
@@ -347,9 +429,6 @@ async function performUpgrade(targetTag, meta = {}) {
     const diffFacts = await upgradeService.getDiffFacts(fromTag, targetTag)
     const { steps: planned } = await upgradeService.planSteps(fromTag, targetTag, diffFacts)
 
-    state.fromVersion = current
-    state.toVersion = target
-    state.status = 'running'
     state.plannedSteps = planned.map((s) => ({ name: s.name, label: s.label, needed: s.needed }))
     state.steps = []
     await saveState(state)
@@ -407,7 +486,7 @@ async function performUpgrade(targetTag, meta = {}) {
         durationMs: Date.now() - tc0,
         tailLog: tail(out, 800)
       })
-      checkedOut = true
+      ctx.checkedOut = true
     } catch (err) {
       await mark('checkout', '拉取代码', {
         status: 'failed',
@@ -441,7 +520,7 @@ async function performUpgrade(targetTag, meta = {}) {
     await releaseLock(token)
 
     if (willRestart) {
-      // 给 HTTP 响应留出发送窗口，然后主动退出；由 systemd 以新代码拉起（D6）
+      // 给状态落盘与可能仍在等待的 HTTP 响应留出窗口，然后主动退出；由 systemd 以新代码拉起（D6）
       setTimeout(() => {
         logger.warn('⬆️ Upgrade: exiting process(0) for systemd to restart with new code')
         process.exit(0)
@@ -450,42 +529,39 @@ async function performUpgrade(targetTag, meta = {}) {
 
     return { ...state }
   } catch (err) {
-    // 流水线原子性回退：若已切到目标 tag 但后续步骤失败，回退工作区到起始 ref，
-    // 确保进程即便之后被 systemd 重启也仍加载旧版本代码（D9 的必要保障）。
-    if (checkedOut && originRef) {
-      try {
-        await upgradeService.git(['checkout', '--detach', originRef], 60000)
-        logger.warn(`⬆️ Upgrade failed: 工作区已回退到 ${originRef.slice(0, 7)}（旧版本）`)
-        const idx = state.steps.findIndex((x) => x.name === 'checkout')
-        if (idx >= 0) {
-          state.steps[idx].status = 'reverted'
-        }
-        state.result = 'failed_reverted_to_previous'
-      } catch (revErr) {
-        logger.error(`❌ Upgrade 回退失败，工作区可能停在坏版本: ${revErr.message}`)
-        state.result = 'failed_revert_error'
-        state.revertError = revErr.message
-      }
-    }
-    // 预检阻断时把逐文件判定结果一并落盘（state 在预检前已就位，恒可写）
-    if (err && err.findings && !state.preflightFindings) {
-      state.preflightFindings = { files: err.findings, stashRef: null }
-    }
-    state.status = 'failed'
-    state.error = err.message
-    if (!state.result || state.result === 'running') {
-      state.result = 'failed_service_unchanged'
-    }
-    state.finishedAt = new Date().toISOString()
-    await saveState(state)
-    await releaseLock(token)
-    logger.error(`❌ Upgrade failed (服务仍运行旧版本): ${err.message}`)
+    await finalizeFailure(ctx, err)
     throw err
   }
 }
 
+/**
+ * 异步触发升级：只等预检，随即返回；流水线在后台执行。
+ * @returns {Promise<Object>} 预检通过后的状态快照（status=running）
+ */
+async function startUpgrade(targetTag, meta = {}) {
+  const ctx = await beginUpgrade(targetTag, meta)
+  setImmediate(() => {
+    runPipeline(ctx).catch(() => {
+      // 失败已在 runPipeline 内落盘并记日志，这里只防止未处理的 rejection
+    })
+  })
+  return { ...ctx.state }
+}
+
+/**
+ * 同步执行升级（两段都等完）。成功时以 process.exit(0) 结束进程（由 systemd 拉起新代码）。
+ * 任一前置步骤失败：中止、不重启、服务继续以旧版本运行。
+ */
+async function performUpgrade(targetTag, meta = {}) {
+  const ctx = await beginUpgrade(targetTag, meta)
+  return runPipeline(ctx)
+}
+
 module.exports = {
   performUpgrade,
+  startUpgrade,
+  beginUpgrade,
+  runPipeline,
   getState,
   isLocked,
   preflight,

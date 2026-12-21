@@ -1,7 +1,7 @@
 /**
  * Admin Routes - 一键升级（OpenSpec task 4.5）
  *
- * POST /admin/upgrade         触发升级（人工，需 admin 鉴权）
+ * POST /admin/upgrade         触发升级（人工，需 admin 鉴权）；预检通过即返回 202，后续步骤后台执行
  * GET  /admin/upgrade/status  查询升级状态（跨进程重启可查）
  *
  * 安全：目标 tag 由服务端校验（白名单 + 必须存在于远端 tag 集合）；
@@ -58,21 +58,22 @@ router.post('/upgrade', authenticateAdmin, async (req, res) => {
 
     logger.security(`⬆️ Upgrade requested by admin ${admin}: target=${targetTag}`)
 
-    // 注意：performUpgrade 在成功且需要重启时会安排 process.exit(0)，
-    // 因此必须先 await 其完成（步骤执行完毕、状态已落盘）再返回响应。
-    const result = await upgradeRunner.performUpgrade(targetTag, { admin })
+    // 异步执行：只等预检（几百毫秒），通过后立即 202；checkout / 依赖 / 构建 / 重启在后台进行，
+    // 进度与结果写入 Redis，经 GET /admin/upgrade/status 查询。
+    // 原先同步等待全部步骤（2 核机器约 33 秒）会超过管理端 30 秒请求超时，成功的升级被误报为失败。
+    const state = await upgradeRunner.startUpgrade(targetTag, { admin })
 
-    return res.json({
+    return res.status(202).json({
       success: true,
       data: {
-        fromVersion: result.fromVersion,
-        toVersion: result.toVersion,
-        targetTag: result.targetTag,
-        restarting: result.willRestart,
-        steps: result.steps,
-        message: result.willRestart
-          ? '升级步骤已完成，服务正在重启以加载新代码'
-          : '升级已完成（本次变更无需重启）'
+        accepted: true,
+        fromVersion: state.fromVersion,
+        toVersion: state.toVersion,
+        targetTag: state.targetTag,
+        // 兼容仍缓存着旧页面的浏览器：旧前端见到 restarting 会转入轮询确认
+        restarting: true,
+        lastRun: state,
+        message: '升级已开始，正在后台执行'
       }
     })
   } catch (error) {

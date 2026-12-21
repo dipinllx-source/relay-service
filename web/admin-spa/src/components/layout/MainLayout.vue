@@ -725,100 +725,169 @@ const refreshLastRun = async () => {
   }
 }
 
-const openUpgradeModal = () => {
-  upgradeModal.value = { open: true, phase: 'idle', message: '', lastRun: null }
-}
-const closeUpgradeModal = () => {
-  upgradeModal.value.open = false
+// ⬆️ 升级进度跟踪（异步升级）：
+//   POST /admin/upgrade 预检通过后立即返回 202，后续步骤在服务端后台执行；
+//   这里每 3 秒查一次升级记录展示进度，新版本生效（check-updates.current === 目标）即完成。
+//   触发请求超时或连接中断时同样转为查进度，不再直接判失败（升级可能已在后台执行）。
+const UPGRADE_POLL_MS = 3000
+// 与服务端单步上限（UPGRADE_STEP_TIMEOUT_MS 默认 10 分钟）对齐
+const UPGRADE_WAIT_MS = 10 * 60 * 1000
+// 触发请求丢失时，等这么久仍查不到本次升级记录就判失败
+const UPGRADE_START_GRACE_MS = 45 * 1000
+
+const stopUpgradePoll = () => {
   if (upgradePollTimer) {
     clearInterval(upgradePollTimer)
     upgradePollTimer = null
   }
 }
 
-// 升级完成判定：轮询 check-updates，current 等于目标版本即完成（基于鉴权端点，非 /health）
-const pollUntilUpgraded = (targetVersion) => {
-  upgradeModal.value.phase = 'polling'
-  upgradeModal.value.message = '服务正在重启，等待新版本生效…'
-  let tries = 0
-  if (upgradePollTimer) clearInterval(upgradePollTimer)
-  upgradePollTimer = setInterval(async () => {
-    tries++
+const runningStepLabel = (run) => {
+  const st = run && Array.isArray(run.steps) ? run.steps.find((x) => x.status === 'running') : null
+  return st ? st.label : ''
+}
+
+// 本次升级的记录：同一目标版本，且不早于本次触发时间（容忍 60 秒时钟差）
+const isCurrentRun = (run, targetVersion, since) =>
+  Boolean(
+    run &&
+      String(run.targetTag || '').replace(/^v/, '') === targetVersion &&
+      (Date.parse(run.startedAt) || 0) >= since - 60 * 1000
+  )
+
+const markUpgradeDone = (targetVersion, message) => {
+  stopUpgradePoll()
+  upgradeModal.value.phase = 'done'
+  upgradeModal.value.message = message || '已升级至 v' + targetVersion
+  versionInfo.value.current = targetVersion
+  versionInfo.value.hasUpdate = false
+}
+
+const markUpgradeFailed = (message) => {
+  stopUpgradePoll()
+  upgradeModal.value.phase = 'failed'
+  upgradeModal.value.message = message
+}
+
+const trackUpgrade = (targetVersion, since = Date.now()) => {
+  stopUpgradePoll()
+  const trackStartedAt = Date.now()
+  let busy = false
+  if (upgradeModal.value.phase !== 'polling') {
+    upgradeModal.value.phase = 'upgrading'
+    upgradeModal.value.message = '正在执行升级步骤…'
+  }
+
+  const tick = async () => {
+    if (busy || !upgradePollTimer) return
+    busy = true
     try {
-      const r = await checkUpdatesApi()
-      if (r.success && r.data && r.data.current === targetVersion) {
-        clearInterval(upgradePollTimer)
-        upgradePollTimer = null
-        upgradeModal.value.phase = 'done'
-        upgradeModal.value.message = '已升级至 v' + targetVersion
-        versionInfo.value.current = r.data.current
-        versionInfo.value.hasUpdate = false
+      const elapsed = Date.now() - trackStartedAt
+
+      // 1) 新版本已生效 → 完成
+      const u = await checkUpdatesApi()
+      if (!upgradePollTimer) return
+      if (u.success && u.data && u.data.current === targetVersion) {
+        markUpgradeDone(targetVersion)
         return
       }
-    } catch (_e) {
-      /* 重启窗口内请求失败属正常 */
-    }
-    // 同时刷新升级状态记录（跨重启可查）
-    try {
+
+      // 2) 读升级记录，展示进度 / 判定失败
       const s = await getUpgradeStatusApi()
-      if (s.success && s.data) {
-        upgradeModal.value.lastRun = s.data.lastRun
-        if (s.data.lastRun && s.data.lastRun.status === 'failed') {
-          clearInterval(upgradePollTimer)
-          upgradePollTimer = null
-          upgradeModal.value.phase = 'failed'
-          upgradeModal.value.message =
-            '升级失败：' + (s.data.lastRun.error || '未知错误') + '（服务仍运行旧版本）'
+      if (!upgradePollTimer) return
+      const run = s.success && s.data ? s.data.lastRun : null
+      if (isCurrentRun(run, targetVersion, since)) {
+        upgradeModal.value.lastRun = run
+        if (run.status === 'failed') {
+          markUpgradeFailed('升级失败：' + (run.error || '未知错误') + '（服务仍运行旧版本）')
+          return
         }
+        if (run.status === 'success') {
+          if (!run.willRestart) {
+            markUpgradeDone(targetVersion, '升级已完成（本次变更无需重启）')
+            return
+          }
+          upgradeModal.value.phase = 'polling'
+          upgradeModal.value.message = '升级步骤已完成，服务正在重启，等待新版本生效…'
+        } else {
+          const label = runningStepLabel(run)
+          upgradeModal.value.message = label ? `正在执行：${label}…` : '正在执行升级步骤…'
+        }
+      } else if (s.success && !(s.data && s.data.running) && elapsed > UPGRADE_START_GRACE_MS) {
+        markUpgradeFailed('未能确认升级已开始，请刷新页面查看升级记录后再试')
+        return
       }
-    } catch (_e) {
-      /* ignore */
+      // 服务重启窗口内请求失败属正常，继续等待
+
+      if (elapsed > UPGRADE_WAIT_MS) {
+        markUpgradeFailed('等待超时（10 分钟），请检查服务状态或稍后刷新查看升级记录')
+      }
+    } finally {
+      busy = false
     }
-    if (tries > 40) {
-      clearInterval(upgradePollTimer)
-      upgradePollTimer = null
-      upgradeModal.value.phase = 'failed'
-      upgradeModal.value.message = '等待超时，请检查服务状态或稍后刷新查看升级记录'
+  }
+
+  upgradePollTimer = setInterval(tick, UPGRADE_POLL_MS)
+  tick()
+}
+
+const openUpgradeModal = async () => {
+  upgradeModal.value = { open: true, phase: 'idle', message: '', lastRun: null }
+  // 已有升级在后台执行（如刷新了页面）：直接接上进度，避免重复触发
+  try {
+    const s = await getUpgradeStatusApi()
+    const run = s.success && s.data ? s.data.lastRun : null
+    if (s.success && s.data && s.data.running && run && upgradeModal.value.open) {
+      const target = String(run.targetTag || '').replace(/^v/, '')
+      if (target) {
+        upgradeModal.value.lastRun = run
+        trackUpgrade(target, Date.parse(run.startedAt) || Date.now())
+      }
     }
-  }, 3000)
+  } catch (_e) {
+    /* 查询失败不影响打开弹窗 */
+  }
+}
+const closeUpgradeModal = () => {
+  upgradeModal.value.open = false
+  stopUpgradePoll()
 }
 
 const confirmUpgrade = async () => {
   const target = (versionInfo.value.latest || '').trim()
   if (!target) return
-  upgradeModal.value.phase = 'upgrading'
-  upgradeModal.value.message = '正在执行升级步骤…'
-  try {
-    const r = await triggerUpgradeApi(versionInfo.value.latestTag || undefined)
-    if (r.success) {
-      upgradeModal.value.lastRun = { steps: (r.data && r.data.steps) || [], status: 'success' }
-      if (r.data && r.data.restarting) {
-        pollUntilUpgraded(target)
-      } else {
-        upgradeModal.value.phase = 'done'
-        upgradeModal.value.message = r.data ? r.data.message : '升级完成'
-        versionInfo.value.current = target
-        versionInfo.value.hasUpdate = false
-        await refreshLastRun()
-      }
-    } else {
-      upgradeModal.value.phase = 'failed'
-      upgradeModal.value.message = r.message || '升级失败（服务仍运行旧版本）'
-      await refreshLastRun()
-    }
-  } catch (e) {
-    // 若因重启导致连接中断，转入轮询确认（可能已成功）
-    if (e && (e.code === 'ECONNABORTED' || !e.response)) {
-      pollUntilUpgraded(target)
-    } else {
-      upgradeModal.value.phase = 'failed'
-      upgradeModal.value.message =
-        (e.response && e.response.data && e.response.data.message) ||
-        e.message ||
-        '升级失败（服务仍运行旧版本）'
-      await refreshLastRun()
-    }
+  if (versionInfo.value.current === target) {
+    markUpgradeDone(target, '已是最新版本 v' + target)
+    return
   }
+  const since = Date.now()
+  upgradeModal.value.phase = 'upgrading'
+  upgradeModal.value.message = '正在提交升级请求…'
+  upgradeModal.value.lastRun = null
+
+  const r = await triggerUpgradeApi(versionInfo.value.latestTag || undefined)
+  if (r.success) {
+    if (r.data && r.data.lastRun) upgradeModal.value.lastRun = r.data.lastRun
+    trackUpgrade(target, since)
+    return
+  }
+  // 请求超时 / 连接中断：升级可能已在后台执行，转为查进度确认
+  if (r.networkError) {
+    trackUpgrade(target, since)
+    return
+  }
+  const msg = r.message || ''
+  // 已有升级在执行（例如另一个页面触发的）：接上它的进度
+  if (msg.includes('已有升级正在进行中')) {
+    trackUpgrade(target, 0)
+    return
+  }
+  if (msg.startsWith('已是该版本')) {
+    markUpgradeDone(target, '已是最新版本 v' + target)
+    return
+  }
+  markUpgradeFailed(msg || '升级失败（服务仍运行旧版本）')
+  await refreshLastRun()
 }
 const checkForUpdates = async () => {
   if (versionInfo.value.checkingUpdate) return

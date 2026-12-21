@@ -432,7 +432,13 @@ export const updateAdminServiceRatesApi = (data, config) =>
 export const checkUpdatesApi = () => request({ url: '/admin/check-updates', method: 'GET' })
 // ⬆️ 触发一键升级（不指定 targetTag 时由服务端解析远端最新 tag）
 export const triggerUpgradeApi = (targetTag) =>
-  request({ url: '/admin/upgrade', method: 'POST', data: targetTag ? { targetTag } : {} })
+  request({
+    url: '/admin/upgrade',
+    method: 'POST',
+    data: targetTag ? { targetTag } : {},
+    // 预检含 git ls-remote，网络慢时给足余量；后续步骤已改为后台执行，不再受此限制
+    timeout: 60000
+  })
 // 📋 查询升级状态（跨进程重启可查）
 export const getUpgradeStatusApi = () => request({ url: '/admin/upgrade/status', method: 'GET' })
 export const getClaudeCodeVersionApi = () =>

@@ -205,6 +205,9 @@ export const refreshClaudeAccountApi = (id) =>
 // 读取 .credentials.json 获取 Access Token 和 expiresAt
 export const readClaudeCredentialsApi = (data) =>
   request({ url: '/admin/claude-accounts/read-credentials', method: 'POST', data })
+// 读取 agy 凭据（Antigravity 推荐链路：确认已在隔离 HOME 下登录成功）
+export const readAgyCredentialsApi = (data) =>
+  request({ url: '/admin/gemini-accounts/agy/read-credentials', method: 'POST', data })
 // 获取 credentials.json 文件路径
 export const getCredentialsPathApi = () =>
   request({ url: '/admin/claude-accounts/credentials-path', method: 'GET' })

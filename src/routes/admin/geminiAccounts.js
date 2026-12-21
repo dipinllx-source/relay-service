@@ -1,4 +1,5 @@
 const crypto = require('crypto')
+const nodePath = require('path')
 const express = require('express')
 const geminiAccountService = require('../../services/account/geminiAccountService')
 const agyCredentialsService = require('../../services/agyCredentialsService')
@@ -456,6 +457,36 @@ router.delete('/:accountId', authenticateAdmin, async (req, res) => {
 })
 
 // 刷新 Gemini 账户 token
+// 📂 读取 agy 凭据（新增 Antigravity 账号前确认已在该 HOME 下登录成功；只读，不返回 token 明文）
+router.post('/agy/read-credentials', authenticateAdmin, async (req, res) => {
+  try {
+    const raw = typeof req.body?.agyHome === 'string' ? req.body.agyHome.trim() : ''
+    if (!raw || !nodePath.isAbsolute(raw) || raw.split('/').includes('..')) {
+      return res.status(400).json({ success: false, message: 'agyHome 必须是绝对路径' })
+    }
+    const root = nodePath.normalize(raw).replace(/\/+$/, '') || '/'
+    const info = agyCredentialsService.inspectRoot(root)
+    if (!info.present) {
+      return res.status(404).json({
+        success: false,
+        message: info.fileExists
+          ? `凭据文件无法解析：${info.tokenPath}`
+          : `未找到 agy 凭据文件：${info.tokenPath}（请先完成登录步骤）`,
+        data: info
+      })
+    }
+    // 同一目录已被其他账号绑定时提示，避免两个账号共用一份凭据
+    const accounts = await geminiAccountService.getAllAccounts()
+    const boundAccounts = (accounts || [])
+      .filter((a) => a.agyHome && nodePath.normalize(String(a.agyHome)) === root)
+      .map((a) => ({ id: a.id, name: a.name }))
+    return res.json({ success: true, data: { ...info, boundAccounts } })
+  } catch (error) {
+    logger.error('Failed to read agy credentials:', error)
+    return res.status(500).json({ success: false, message: error.message })
+  }
+})
+
 router.post('/:accountId/refresh', authenticateAdmin, async (req, res) => {
   try {
     const { accountId } = req.params

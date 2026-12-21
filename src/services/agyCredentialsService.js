@@ -304,6 +304,43 @@ function getAgyProjectId(account) {
   }
 }
 
+/** 遮罩 token：只保留首尾少量字符，用于页面确认「读到的是哪一份凭据」。 */
+function maskToken(value) {
+  const s = String(value || '')
+  if (s.length <= 24) {
+    return s ? `${s.slice(0, 4)}…` : ''
+  }
+  return `${s.slice(0, 12)}…${s.slice(-6)}`
+}
+
+/**
+ * 新增账号前确认 agy 是否已在该 HOME 下登录成功（只读，不返回 token 明文）。
+ * @returns {{root, tokenPath, present, email, authMethod, expiry, expired, hasRefreshToken,
+ *            maskedToken, projectId}}
+ */
+function inspectRoot(rootInput) {
+  const root = expandHome(rootInput)
+  const file = tokenPath(root)
+  const t = readToken(root)
+  if (!t) {
+    return { root, tokenPath: file, present: false, fileExists: fs.existsSync(file) }
+  }
+  return {
+    root,
+    tokenPath: file,
+    present: true,
+    fileExists: true,
+    email: t.email,
+    authMethod: t.authMethod,
+    expiry: t.expiry ? new Date(t.expiry).toISOString() : null,
+    // agy 会在过期时由服务调用 CLI 刷新；有 refresh token 时过期并不影响接入
+    expired: t.expiry !== null && t.expiry <= Date.now(),
+    hasRefreshToken: !!t.refreshToken,
+    maskedToken: maskToken(t.accessToken),
+    projectId: getAgyProjectId({ agyHome: root })
+  }
+}
+
 /** 管理/诊断用：列出各根的绑定信息（不含 token 值）。 */
 function listCredentials() {
   return listRoots().map((root) => {
@@ -327,5 +364,6 @@ module.exports = {
   getAccessTokenForRoot,
   getAgyProjectId,
   refreshViaCli,
-  listCredentials
+  listCredentials,
+  inspectRoot
 }

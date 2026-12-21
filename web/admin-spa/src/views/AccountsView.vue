@@ -615,6 +615,48 @@
                           >
                         </div>
                       </div>
+                      <!-- Claude 凭据文件：绑定的独立文件（推荐链路），未绑定时显示刷新实际使用的全局文件 -->
+                      <div
+                        v-if="account.platform === 'claude' && account.effectiveCredentialsPath"
+                        class="mt-1 flex"
+                      >
+                        <div
+                          :class="[
+                            'flex min-w-0 items-start gap-1 rounded-lg border px-2.5 py-1',
+                            account.credentialsPath
+                              ? 'border-emerald-200 bg-emerald-50 dark:border-emerald-700 dark:bg-emerald-900/30'
+                              : 'border-gray-200 bg-gray-50 dark:border-gray-600 dark:bg-gray-700/50'
+                          ]"
+                          :title="
+                            account.credentialsPath
+                              ? '本账号绑定的凭据文件'
+                              : '未绑定独立凭据文件，刷新时使用全局凭据文件'
+                          "
+                        >
+                          <i
+                            :class="[
+                              'fas fa-file-code mt-0.5 text-xs',
+                              account.credentialsPath
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-gray-500 dark:text-gray-400'
+                            ]"
+                          />
+                          <span
+                            :class="[
+                              'break-all font-mono text-xs',
+                              account.credentialsPath
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-gray-600 dark:text-gray-300'
+                            ]"
+                            >{{ account.effectiveCredentialsPath }}</span
+                          >
+                          <span
+                            v-if="!account.credentialsPath"
+                            class="ml-1 shrink-0 rounded bg-gray-200 px-1 text-[10px] text-gray-600 dark:bg-gray-600 dark:text-gray-200"
+                            >全局</span
+                          >
+                        </div>
+                      </div>
                       <!-- 状态异常详情（原状态列的异常徽章；正常态由名称前圆点表达，此处不渲染） -->
                       <div class="mt-1 flex flex-col items-start gap-1">
                         <span
@@ -1549,6 +1591,21 @@
               class="break-all rounded-lg bg-gray-50 p-2 font-mono text-xs text-gray-700 dark:bg-gray-700/70 dark:text-gray-300"
             >
               {{ account.agyHome || '未绑定（回退账号自有 OAuth 凭据）' }}
+            </div>
+          </div>
+
+          <!-- Claude 凭据文件 -->
+          <div
+            v-if="account.platform === 'claude' && account.effectiveCredentialsPath"
+            class="mb-3"
+          >
+            <p class="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              凭据文件{{ account.credentialsPath ? '' : '（未绑定，使用全局文件）' }}
+            </p>
+            <div
+              class="break-all rounded-lg bg-gray-50 p-2 font-mono text-xs text-gray-700 dark:bg-gray-700/70 dark:text-gray-300"
+            >
+              {{ account.effectiveCredentialsPath }}
             </div>
           </div>
 

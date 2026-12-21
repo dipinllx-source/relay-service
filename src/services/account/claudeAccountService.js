@@ -1408,6 +1408,8 @@ class ClaudeAccountService {
   async getAllAccounts() {
     try {
       const accounts = await redis.getAllClaudeAccounts()
+      // 未绑定独立凭据文件的账号刷新时回退全局路径，列表里一并展示实际使用的文件
+      const globalCredentialsPath = await this.getCredentialsPath()
 
       // 处理返回数据，移除敏感信息并添加限流状态和会话窗口信息
       const processedAccounts = await Promise.all(
@@ -1453,6 +1455,9 @@ class ClaudeAccountService {
             priority: parseInt(account.priority) || 50, // 兼容旧数据，默认优先级50
             platform: account.platform || 'claude', // 添加平台标识，用于前端区分
             authType, // OAuth 或 Setup Token
+            // 凭据文件：credentialsPath 为账号绑定（推荐链路），为空时刷新使用全局路径
+            credentialsPath: account.credentialsPath || '',
+            effectiveCredentialsPath: account.credentialsPath || globalCredentialsPath,
             createdAt: account.createdAt,
             lastUsedAt: account.lastUsedAt,
             lastRefreshAt: account.lastRefreshAt,

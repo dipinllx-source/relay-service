@@ -642,6 +642,18 @@
                         </label>
                       </template>
                     </div>
+                    <RecommendedRouteNote
+                      v-if="platformGroup === 'claude'"
+                      class="mt-3"
+                      note="OAuth、Setup Token 以及 Console / Bedrock / CCR 等其他方式未经过完整测试验证。"
+                      :steps="claudeRouteSteps"
+                    />
+                    <RecommendedRouteNote
+                      v-else-if="platformGroup === 'gemini'"
+                      class="mt-3"
+                      note="Gemini CLI、Gemini API 等其他方式未经过完整测试验证。"
+                      :steps="geminiRouteSteps"
+                    />
                   </div>
                 </div>
               </div>
@@ -736,14 +748,6 @@
                     >
                   </label>
                 </div>
-                <p
-                  v-if="form.platform === 'claude'"
-                  class="mt-2 text-xs text-amber-700 dark:text-amber-300"
-                >
-                  <i class="fas fa-flask mr-1" />仅推荐链路（Claude Code → 手动输入 Access Token，从
-                  .credentials.json 读取凭据）经过测试验证；OAuth / Setup Token
-                  等其他添加方式未经过完整测试验证。
-                </p>
               </div>
 
               <!-- Antigravity agy CLI 授权引导（隔离目录，多账号互不干扰） -->
@@ -774,7 +778,7 @@
                     <span class="font-medium">1. 创建隔离目录</span>
                     <div class="mt-1 flex items-center gap-2">
                       <code
-                        class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                        class="flex-1 break-all rounded border border-gray-200 bg-white px-2 py-1 font-mono text-xs dark:border-gray-600 dark:bg-gray-800"
                         >mkdir -p {{ agyHome }}</code
                       >
                       <button
@@ -790,7 +794,7 @@
                     <span class="font-medium">2. 以隔离 HOME 启动 agy 登录（需终端 TTY）</span>
                     <div class="mt-1 flex items-center gap-2">
                       <code
-                        class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                        class="flex-1 break-all rounded border border-gray-200 bg-white px-2 py-1 font-mono text-xs dark:border-gray-600 dark:bg-gray-800"
                         >HOME={{ agyHome }} agy</code
                       >
                       <button
@@ -824,7 +828,156 @@
                       {{ agyHome }}/.gemini/antigravity-cli/antigravity-oauth-token
                     </p>
                   </li>
+                  <li>
+                    <span class="font-medium">6. 读取凭据，确认接入成功</span>
+                    <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                      读取上面目录里的 agy 凭据，显示登录的 Google
+                      账号与过期时间；读取成功后再点「创建」。
+                    </p>
+                  </li>
                 </ol>
+
+                <div class="mt-4 space-y-3">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button
+                      class="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60"
+                      :disabled="agyCredsLoading"
+                      type="button"
+                      @click="handleReadAgyCredentials"
+                    >
+                      <i
+                        :class="[
+                          'fas mr-1',
+                          agyCredsLoading
+                            ? 'fa-spinner fa-spin'
+                            : agyCreds
+                              ? 'fa-sync-alt'
+                              : 'fa-file-import'
+                        ]"
+                      />
+                      {{ agyCredsLoading ? '读取中...' : agyCreds ? '重新读取' : '读取 agy 凭据' }}
+                    </button>
+                    <button
+                      class="text-xs text-purple-600 hover:underline dark:text-purple-300"
+                      type="button"
+                      @click="showAgyHomeInput = !showAgyHomeInput"
+                    >
+                      <i class="fas fa-folder-open mr-1" />{{
+                        showAgyHomeInput ? '收起' : '改用已有目录'
+                      }}
+                    </button>
+                  </div>
+                  <div v-if="showAgyHomeInput">
+                    <input
+                      v-model="agyHomeCustom"
+                      class="form-input w-full border-gray-300 font-mono text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
+                      placeholder="已登录 agy 的 HOME 目录，例如 /opt/agy-accounts/agy-xxxxxxxx"
+                      type="text"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      填写后上面的命令与凭据路径会同步更新；留空恢复自动生成的目录。
+                    </p>
+                  </div>
+
+                  <div
+                    v-if="agyCreds"
+                    class="rounded-lg border border-green-300 bg-white/80 p-4 dark:border-green-600 dark:bg-gray-800/80"
+                  >
+                    <h6 class="mb-3 text-sm font-semibold text-green-800 dark:text-green-300">
+                      <i class="fas fa-check-circle mr-1 text-green-500" />凭据读取成功，agy 已登录
+                    </h6>
+                    <div class="space-y-2 text-sm">
+                      <div class="flex items-start gap-2">
+                        <span class="min-w-[100px] font-medium text-gray-600 dark:text-gray-400"
+                          >Google 账号:</span
+                        >
+                        <span class="break-all text-gray-800 dark:text-gray-200">{{
+                          agyCreds.email || '（凭据中未记录）'
+                        }}</span>
+                      </div>
+                      <div class="flex items-start gap-2">
+                        <span class="min-w-[100px] font-medium text-gray-600 dark:text-gray-400"
+                          >Access Token:</span
+                        >
+                        <code
+                          class="break-all rounded bg-gray-100 px-2 py-0.5 font-mono text-xs dark:bg-gray-700"
+                          >{{ agyCreds.maskedToken }}</code
+                        >
+                      </div>
+                      <div class="flex items-start gap-2">
+                        <span class="min-w-[100px] font-medium text-gray-600 dark:text-gray-400"
+                          >过期时间:</span
+                        >
+                        <span
+                          :class="
+                            agyCreds.expired && !agyCreds.hasRefreshToken
+                              ? 'font-semibold text-red-600'
+                              : 'text-green-700 dark:text-green-300'
+                          "
+                        >
+                          {{ agyCreds.expiry ? formatAgyTime(agyCreds.expiry) : '未记录' }}
+                          <span v-if="agyCreds.expired" class="ml-1 text-xs text-amber-600">
+                            （已过期{{
+                              agyCreds.hasRefreshToken ? '，服务会自动调用 agy 刷新' : ''
+                            }}）
+                          </span>
+                        </span>
+                      </div>
+                      <div class="flex items-start gap-2">
+                        <span class="min-w-[100px] font-medium text-gray-600 dark:text-gray-400"
+                          >Refresh Token:</span
+                        >
+                        <span
+                          :class="
+                            agyCreds.hasRefreshToken
+                              ? 'text-green-700 dark:text-green-300'
+                              : 'text-red-600'
+                          "
+                          >{{
+                            agyCreds.hasRefreshToken ? '有（可自动刷新）' : '无（过期后需重新登录）'
+                          }}</span
+                        >
+                      </div>
+                      <div class="flex items-start gap-2">
+                        <span class="min-w-[100px] font-medium text-gray-600 dark:text-gray-400"
+                          >项目 ID:</span
+                        >
+                        <span
+                          class="break-all font-mono text-xs text-gray-800 dark:text-gray-200"
+                          >{{
+                            agyCreds.projectId || '未找到（首次请求时由 agy 项目或服务端生成）'
+                          }}</span
+                        >
+                      </div>
+                      <div class="flex items-start gap-2">
+                        <span class="min-w-[100px] font-medium text-gray-600 dark:text-gray-400"
+                          >凭据文件:</span
+                        >
+                        <code
+                          class="break-all rounded bg-gray-100 px-2 py-0.5 font-mono text-xs dark:bg-gray-700"
+                          >{{ agyCreds.tokenPath }}</code
+                        >
+                      </div>
+                    </div>
+                    <p
+                      v-if="agyCreds.boundAccounts && agyCreds.boundAccounts.length"
+                      class="mt-3 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                    >
+                      <i class="fas fa-exclamation-triangle mr-1" />该目录已被账号
+                      {{ agyCreds.boundAccounts.map((a) => a.name).join('、') }}
+                      绑定，多个账号共用同一份凭据会互相影响，建议「换一个目录」重新登录。
+                    </p>
+                  </div>
+
+                  <div
+                    v-if="agyCredsError"
+                    class="rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-700 dark:bg-red-900/30"
+                  >
+                    <p class="break-all text-sm text-red-700 dark:text-red-300">
+                      <i class="fas fa-exclamation-triangle mr-1" />{{ agyCredsError }}
+                    </p>
+                  </div>
+                </div>
               </div>
 
               <div>
@@ -2441,7 +2594,7 @@
                       <span class="font-medium">1. 安装 Claude Code（已安装可跳过）</span>
                       <div class="mt-1 flex items-center gap-2">
                         <code
-                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          class="flex-1 break-all rounded border border-gray-200 bg-white px-2 py-1 font-mono text-xs dark:border-gray-600 dark:bg-gray-800"
                           >npm install -g @anthropic-ai/claude-code</code
                         >
                         <button
@@ -2461,7 +2614,7 @@
                       <span class="font-medium">2. 创建隔离目录（多账号互不干扰）</span>
                       <div class="mt-1 flex items-center gap-2">
                         <code
-                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          class="flex-1 break-all rounded border border-gray-200 bg-white px-2 py-1 font-mono text-xs dark:border-gray-600 dark:bg-gray-800"
                           >mkdir -p {{ claudeHome }}</code
                         >
                         <button
@@ -2477,7 +2630,7 @@
                       <span class="font-medium">3. 以隔离 HOME 启动 Claude Code</span>
                       <div class="mt-1 flex items-center gap-2">
                         <code
-                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          class="flex-1 break-all rounded border border-gray-200 bg-white px-2 py-1 font-mono text-xs dark:border-gray-600 dark:bg-gray-800"
                           >HOME={{ claudeHome }} claude</code
                         >
                         <button
@@ -2505,7 +2658,7 @@
                       <span class="font-medium">5. 验证登录并确认凭据落盘</span>
                       <div class="mt-1 flex items-center gap-2">
                         <code
-                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          class="flex-1 break-all rounded border border-gray-200 bg-white px-2 py-1 font-mono text-xs dark:border-gray-600 dark:bg-gray-800"
                           >HOME={{ claudeHome }} claude -p "hello world"</code
                         >
                         <button
@@ -2525,10 +2678,6 @@
                       </p>
                     </li>
                   </ol>
-                  <p class="mt-3 text-xs text-amber-700 dark:text-amber-300">
-                    <i class="fas fa-flask mr-1" />仅本推荐链路（安装 → 登录 → 读取凭据 →
-                    自动刷新）经过测试验证；其他添加方式未经过完整测试验证。
-                  </p>
                 </div>
 
                 <!-- 自定义路径输入 -->
@@ -2656,6 +2805,149 @@
                   <p class="text-sm text-red-700 dark:text-red-300">
                     <i class="fas fa-exclamation-triangle mr-1" />
                     {{ credentialsError }}
+                  </p>
+                </div>
+              </div>
+
+              <!-- 手动输入 Token（OpenAI / Gemini CLI / Droid；Claude 走上面的读取凭据） -->
+              <div
+                v-if="
+                  !isEdit &&
+                  form.addType === 'manual' &&
+                  (form.platform === 'openai' ||
+                    form.platform === 'gemini' ||
+                    form.platform === 'droid')
+                "
+                class="space-y-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-700 dark:bg-blue-900/30"
+              >
+                <div class="flex items-start gap-3">
+                  <div
+                    class="mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-blue-500"
+                  >
+                    <i class="fas fa-key text-sm text-white" />
+                  </div>
+                  <div class="min-w-0">
+                    <h5 class="mb-2 font-semibold text-blue-900 dark:text-blue-300">
+                      手动输入 Token
+                    </h5>
+                    <p
+                      v-if="form.platform === 'openai'"
+                      class="mb-2 text-sm text-blue-800 dark:text-blue-300"
+                    >
+                      填入 Codex CLI 登录后的 Refresh Token，系统会用它换取 Access Token
+                      和账号信息，并在过期前自动刷新。
+                    </p>
+                    <p
+                      v-else-if="form.platform === 'gemini'"
+                      class="mb-2 text-sm text-blue-800 dark:text-blue-300"
+                    >
+                      填入 Gemini CLI 登录后的 Access Token；同时填写 Refresh Token 才能自动刷新。
+                    </p>
+                    <p v-else class="mb-2 text-sm text-blue-800 dark:text-blue-300">
+                      填入 Droid 的 Access Token 与 Refresh Token，缺少 Refresh Token
+                      将无法自动刷新。
+                    </p>
+                    <div
+                      class="rounded-lg border border-blue-200 bg-white/80 p-3 dark:border-blue-700 dark:bg-gray-800/80"
+                    >
+                      <p class="mb-1 text-sm font-medium text-blue-900 dark:text-blue-300">
+                        <i class="fas fa-folder-open mr-1" />从哪里获取
+                      </p>
+                      <p
+                        v-if="form.platform === 'openai'"
+                        class="text-xs text-blue-800 dark:text-blue-300"
+                      >
+                        已登录 Codex CLI 的机器上的
+                        <code class="rounded bg-blue-100 px-1 py-0.5 font-mono dark:bg-blue-900/50"
+                          >~/.codex/auth.json</code
+                        >
+                        →
+                        <code class="font-mono">tokens.refresh_token</code>（可选再填
+                        <code class="font-mono">tokens.access_token</code>）。
+                      </p>
+                      <p
+                        v-else-if="form.platform === 'gemini'"
+                        class="text-xs text-blue-800 dark:text-blue-300"
+                      >
+                        已登录 Gemini CLI 的机器上的
+                        <code class="rounded bg-blue-100 px-1 py-0.5 font-mono dark:bg-blue-900/50"
+                          >~/.gemini/oauth_creds.json</code
+                        >
+                        → <code class="font-mono">access_token</code> /
+                        <code class="font-mono">refresh_token</code>。
+                      </p>
+                      <p v-else class="text-xs text-blue-800 dark:text-blue-300">
+                        已完成授权的 Droid CLI 或 Factory.ai 导出的凭证。
+                      </p>
+                    </div>
+                    <p
+                      v-if="form.platform === 'openai'"
+                      class="mt-2 text-xs text-amber-700 dark:text-amber-300"
+                    >
+                      <i class="fas fa-exclamation-triangle mr-1" />OpenAI 的 Refresh Token
+                      会在刷新时轮换，交给本服务后原机器上的 Codex CLI
+                      需要重新登录；需要用量可视化时建议用 OAuth 授权。
+                    </p>
+                  </div>
+                </div>
+
+                <div v-if="form.platform === 'openai'">
+                  <label class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+                    >Refresh Token *</label
+                  >
+                  <textarea
+                    v-model="form.refreshToken"
+                    class="form-input w-full resize-none border-gray-300 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:placeholder-gray-400"
+                    :class="{ 'border-red-500': errors.refreshToken }"
+                    placeholder="请输入 Refresh Token（必填）..."
+                    rows="3"
+                  />
+                  <p v-if="errors.refreshToken" class="mt-1 text-xs text-red-500">
+                    {{ errors.refreshToken }}
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+                  >
+                    Access Token {{ form.platform === 'openai' ? '(可选)' : '*' }}
+                  </label>
+                  <textarea
+                    v-model="form.accessToken"
+                    class="form-input w-full resize-none border-gray-300 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:placeholder-gray-400"
+                    :class="{ 'border-red-500': errors.accessToken }"
+                    :placeholder="
+                      form.platform === 'openai'
+                        ? '可选：不填时系统用 Refresh Token 自动获取...'
+                        : '请输入 Access Token...'
+                    "
+                    rows="3"
+                  />
+                  <p v-if="errors.accessToken" class="mt-1 text-xs text-red-500">
+                    {{ errors.accessToken }}
+                  </p>
+                </div>
+
+                <div v-if="form.platform !== 'openai'">
+                  <label
+                    class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+                  >
+                    Refresh Token {{ form.platform === 'droid' ? '*' : '(可选)' }}
+                  </label>
+                  <textarea
+                    v-model="form.refreshToken"
+                    class="form-input w-full resize-none border-gray-300 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:placeholder-gray-400"
+                    :class="{ 'border-red-500': errors.refreshToken }"
+                    :placeholder="
+                      form.platform === 'droid'
+                        ? '请输入 Refresh Token（必填）...'
+                        : '可选：填写后可自动刷新...'
+                    "
+                    rows="3"
+                  />
+                  <p v-if="errors.refreshToken" class="mt-1 text-xs text-red-500">
+                    {{ errors.refreshToken }}
                   </p>
                 </div>
               </div>
@@ -4688,10 +4980,7 @@
                         type="text"
                       />
                     </div>
-                    <p class="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                      <i class="fas fa-flask mr-1" />仅推荐链路（服务器安装 Claude Code → 登录 → 从
-                      .credentials.json 读取凭据）经过测试验证。
-                    </p>
+                    <RecommendedRouteNote class="mt-2" compact :steps="claudeRouteSteps" />
                   </div>
                 </div>
                 <!-- Other platforms: keep Refresh Token -->
@@ -4793,6 +5082,7 @@ import TempUnavailablePolicyFields from './TempUnavailablePolicyFields.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import GroupManagementModal from './GroupManagementModal.vue'
 import ApiKeyManagementModal from './ApiKeyManagementModal.vue'
+import RecommendedRouteNote from './RecommendedRouteNote.vue'
 
 const props = defineProps({
   account: {
@@ -5472,7 +5762,7 @@ const selectPlatformGroup = (group) => {
   } else if (group === 'openai') {
     form.value.platform = 'openai'
   } else if (group === 'gemini') {
-    form.value.platform = 'gemini' // Default to Gemini CLI, user can select Antigravity
+    form.value.platform = 'gemini-antigravity' // 默认推荐链路：Antigravity + agy CLI 授权
   } else if (group === 'droid') {
     form.value.platform = 'droid'
   }
@@ -6064,6 +6354,18 @@ const handleOAuthSuccess = async (tokenInfoOrList) => {
 
 // 创建账户（手动模式）
 const createAccount = async () => {
+  // Antigravity 推荐链路：创建前确认 agy 已在该目录登录成功，避免建出一个没有凭据的账号
+  if (
+    form.value.platform === 'gemini-antigravity' &&
+    form.value.addType === 'agy' &&
+    !agyCreds.value
+  ) {
+    await handleReadAgyCredentials()
+    if (!agyCreds.value) {
+      showToast('未读取到 agy 凭据：请先在服务器上按步骤完成登录，再点「读取 agy 凭据」', 'error')
+      return
+    }
+  }
   // 清除之前的错误
   errors.value.name = ''
   errors.value.accessToken = ''
@@ -7067,11 +7369,65 @@ const handleApiKeyRefresh = async () => {
 // ===== Antigravity agy CLI 引导：隔离目录（多账号互不干扰）=====
 const AGY_ROOT_BASE = '/opt/agy-accounts'
 const agyDirName = ref('')
-const agyHome = computed(() => (agyDirName.value ? `${AGY_ROOT_BASE}/${agyDirName.value}` : ''))
+// 改用已有目录：填写后优先于自动生成的目录
+const agyHomeCustom = ref('')
+const showAgyHomeInput = ref(false)
+const agyHome = computed(
+  () =>
+    agyHomeCustom.value.trim().replace(/\/+$/, '') ||
+    (agyDirName.value ? `${AGY_ROOT_BASE}/${agyDirName.value}` : '')
+)
+// agy 凭据读取结果（只含遮罩 token 与元信息）
+const agyCreds = ref(null)
+const agyCredsLoading = ref(false)
+const agyCredsError = ref('')
 const regenerateAgyDir = () => {
   const uuid = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
   agyDirName.value = `agy-${uuid.replace(/-/g, '').slice(0, 8)}`
+  agyHomeCustom.value = ''
 }
+// 目录变了，之前读到的凭据就不再对应
+watch(agyHome, () => {
+  agyCreds.value = null
+  agyCredsError.value = ''
+})
+const handleReadAgyCredentials = async () => {
+  if (!agyHome.value) return
+  agyCredsLoading.value = true
+  agyCredsError.value = ''
+  try {
+    const res = await httpApis.readAgyCredentialsApi({ agyHome: agyHome.value })
+    if (res && res.success) {
+      agyCreds.value = res.data
+      showToast('agy 凭据读取成功', 'success')
+    } else {
+      agyCreds.value = null
+      agyCredsError.value = (res && res.message) || '读取 agy 凭据失败'
+    }
+  } finally {
+    agyCredsLoading.value = false
+  }
+}
+const formatAgyTime = (iso) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('zh-CN', { hour12: false })
+}
+
+// 推荐链路步骤（平台子选项下方的说明 / 编辑模式说明共用）
+const claudeRouteSteps = [
+  'Claude Code',
+  '手动输入 Access Token',
+  '服务器登录 Claude Code',
+  '读取 .credentials.json',
+  '自动刷新'
+]
+const geminiRouteSteps = [
+  'Antigravity',
+  'agy CLI 授权',
+  '隔离 HOME 登录',
+  '读取 agy 凭据',
+  '自动刷新'
+]
 // 复用共享 copyText：navigator.clipboard 仅在安全上下文(HTTPS/localhost)可用，
 // 管理端常走 HTTP，需 execCommand('copy') 回退，否则复制必失败。
 const copyAgyText = (text) => copyText(text)

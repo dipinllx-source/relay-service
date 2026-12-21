@@ -157,6 +157,23 @@ class ClaudeAccountService {
     }
   }
 
+  // 推荐链路（隔离 HOME 多账号）：从 <HOME>/.claude/.credentials.json 反推 HOME。
+  // 路径不符合该布局时返回 null，claude CLI 按服务进程默认 HOME 运行（旧行为）。
+  _deriveClaudeHome(credentialsPath) {
+    if (!credentialsPath || typeof credentialsPath !== 'string') {
+      return null
+    }
+    const claudeDir = nodePath.dirname(credentialsPath)
+    if (
+      nodePath.basename(credentialsPath) !== '.credentials.json' ||
+      nodePath.basename(claudeDir) !== '.claude'
+    ) {
+      return null
+    }
+    const home = nodePath.dirname(claudeDir)
+    return home && home !== '.' && home !== nodePath.sep ? home : null
+  }
+
   // 🔎 解析 claude CLI 二进制绝对路径（懒加载 + 单次缓存）
   // 优先级：CLAUDE_BIN env > 走 PATH 找 > null
   // null 表示 binary 不存在，调用方应直接归类为 cli_not_found 跳过 CLI 流程
@@ -394,9 +411,10 @@ class ClaudeAccountService {
       )
 
       // 前置校验：路径错位 / 文件不可读 → 直接 file_path_error 处置
+      // 推荐链路：账号绑定了独立凭据文件（credentialsPath）时优先使用，未绑定回退全局路径
       let credentialsPath
       try {
-        credentialsPath = await this.getCredentialsPath()
+        credentialsPath = accountData.credentialsPath || (await this.getCredentialsPath())
         if (!fs.existsSync(credentialsPath)) {
           throw new Error(`Credentials file not found: ${credentialsPath}`)
         }
@@ -416,6 +434,14 @@ class ClaudeAccountService {
         throw lastError
       }
 
+      // 推荐链路（隔离 HOME 多账号）：凭据文件位于 <HOME>/.claude/.credentials.json 时，
+      // 以该 HOME 运行 claude CLI，确保刷新写回本账号自己的凭据文件而不是服务进程 HOME
+      const isolatedHome = this._deriveClaudeHome(credentialsPath)
+      const cliEnv =
+        isolatedHome && isolatedHome !== process.env.HOME
+          ? { ...process.env, HOME: isolatedHome }
+          : process.env
+
       // CLI 重试循环：最多 3 次
       // 累计是否有任意一次 attempt 触发子进程错误，决定 CLI 耗尽时的最终分类
       const MAX_CLI_ATTEMPTS = 3
@@ -433,7 +459,8 @@ class ClaudeAccountService {
         try {
           await execFileAsync(claudeBinPath, ['-p', 'hello world'], {
             timeout: 60000,
-            encoding: 'utf-8'
+            encoding: 'utf-8',
+            env: cliEnv
           })
         } catch (cmdError) {
           cliSubprocessError = cmdError
@@ -830,7 +857,8 @@ class ClaudeAccountService {
       interceptWarmup = false, // 拦截预热请求（标题生成、Warmup等）
       disableTempUnavailable = false, // 是否禁用账号级临时冷却（temp_unavailable）
       tempUnavailable503TtlSeconds = null, // 账号级 503 冷却秒数（null 跟随全局）
-      tempUnavailable5xxTtlSeconds = null // 账号级 5xx 冷却秒数（null 跟随全局）
+      tempUnavailable5xxTtlSeconds = null, // 账号级 5xx 冷却秒数（null 跟随全局）
+      credentialsPath = '' // 推荐链路：账号绑定的 .credentials.json 文件路径（隔离 HOME 多账号）
     } = options
 
     const accountId = uuidv4()
@@ -892,6 +920,8 @@ class ClaudeAccountService {
         disableTempUnavailable: normalizedTempUnavailablePolicy.disableTempUnavailable.toString(),
         tempUnavailable503TtlSeconds: normalized503Ttl !== null ? normalized503Ttl.toString() : '',
         tempUnavailable5xxTtlSeconds: normalized5xxTtl !== null ? normalized5xxTtl.toString() : '',
+        // 推荐链路：账号绑定的凭据文件路径（空字符串表示跟随全局路径）
+        credentialsPath: credentialsPath || '',
         // axios OAuth fallback 默认关闭；启用前必须勾选 Cloudflare 不拦截确认
         axiosRefreshEnabled: 'false',
         axiosCloudflareConfirmed: 'false',
@@ -937,6 +967,8 @@ class ClaudeAccountService {
         disableTempUnavailable: normalizedTempUnavailablePolicy.disableTempUnavailable.toString(),
         tempUnavailable503TtlSeconds: normalized503Ttl !== null ? normalized503Ttl.toString() : '',
         tempUnavailable5xxTtlSeconds: normalized5xxTtl !== null ? normalized5xxTtl.toString() : '',
+        // 推荐链路：账号绑定的凭据文件路径（空字符串表示跟随全局路径）
+        credentialsPath: credentialsPath || '',
         // axios OAuth fallback 默认关闭；启用前必须勾选 Cloudflare 不拦截确认
         axiosRefreshEnabled: 'false',
         axiosCloudflareConfirmed: 'false',
@@ -1594,7 +1626,8 @@ class ClaudeAccountService {
         'tempUnavailable503TtlSeconds',
         'tempUnavailable5xxTtlSeconds',
         'axiosRefreshEnabled',
-        'axiosCloudflareConfirmed'
+        'axiosCloudflareConfirmed',
+        'credentialsPath'
       ]
 
       // axios 双开关 invariant：enabled='true' 必须配 confirmed='true'

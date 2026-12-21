@@ -253,6 +253,10 @@
                               <span class="text-xs text-gray-500 dark:text-gray-400">官方</span>
                             </div>
                           </div>
+                          <span
+                            class="absolute -top-2 left-2 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                            >推荐</span
+                          >
                           <div
                             v-if="form.platform === 'claude'"
                             class="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-indigo-500"
@@ -685,6 +689,11 @@
                     <span class="text-sm text-gray-700 dark:text-gray-300"
                       >手动输入 Access Token</span
                     >
+                    <span
+                      v-if="form.platform === 'claude'"
+                      class="ml-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                      >推荐</span
+                    >
                   </label>
                   <label
                     v-if="form.platform !== 'gemini-antigravity'"
@@ -727,6 +736,14 @@
                     >
                   </label>
                 </div>
+                <p
+                  v-if="form.platform === 'claude'"
+                  class="mt-2 text-xs text-amber-700 dark:text-amber-300"
+                >
+                  <i class="fas fa-flask mr-1" />仅推荐链路（Claude Code → 手动输入 Access Token，从
+                  .credentials.json 读取凭据）经过测试验证；OAuth / Setup Token
+                  等其他添加方式未经过完整测试验证。
+                </p>
               </div>
 
               <!-- Antigravity agy CLI 授权引导（隔离目录，多账号互不干扰） -->
@@ -2390,6 +2407,128 @@
                       <code class="font-mono">claude -p "hello world"</code> 刷新凭据。
                     </p>
                   </div>
+                </div>
+
+                <!-- 推荐链路：服务器安装 Claude Code → 登录 → 读取凭据（参考 agy CLI 引导） -->
+                <div
+                  class="rounded-lg border border-emerald-200 bg-white/70 p-4 dark:border-emerald-700 dark:bg-gray-800/60"
+                >
+                  <div class="mb-2 flex items-center justify-between">
+                    <h6 class="text-sm font-semibold text-emerald-900 dark:text-emerald-300">
+                      <i class="fas fa-terminal mr-2" />服务器安装与登录引导
+                      <span
+                        class="ml-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                        >推荐链路</span
+                      >
+                    </h6>
+                    <button
+                      class="text-xs text-emerald-600 hover:underline dark:text-emerald-300"
+                      type="button"
+                      @click="regenerateClaudeHome"
+                    >
+                      <i class="fas fa-sync-alt mr-1" />换一个目录
+                    </button>
+                  </div>
+                  <p class="mb-3 text-xs text-gray-600 dark:text-gray-400">
+                    在<strong>部署本服务的服务器</strong>上按顺序执行以下步骤（参考 Gemini
+                    Antigravity 的 agy CLI 接入方式，多账号使用独立 HOME
+                    目录隔离凭据）。完成后点击下方「从 .credentials.json
+                    读取凭据」，再点「创建」，系统会把该凭据文件绑定到本账号，过期时自动以隔离 HOME
+                    调用 claude CLI 刷新。
+                  </p>
+                  <ol class="space-y-3 text-sm text-gray-800 dark:text-gray-200">
+                    <li>
+                      <span class="font-medium">1. 安装 Claude Code（已安装可跳过）</span>
+                      <div class="mt-1 flex items-center gap-2">
+                        <code
+                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          >npm install -g @anthropic-ai/claude-code</code
+                        >
+                        <button
+                          class="text-xs text-emerald-600 hover:underline dark:text-emerald-300"
+                          type="button"
+                          @click="copyAgyText('npm install -g @anthropic-ai/claude-code')"
+                        >
+                          复制
+                        </button>
+                      </div>
+                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        需要 Node.js 18+；安装后用
+                        <code class="font-mono">claude --version</code> 验证。
+                      </p>
+                    </li>
+                    <li>
+                      <span class="font-medium">2. 创建隔离目录（多账号互不干扰）</span>
+                      <div class="mt-1 flex items-center gap-2">
+                        <code
+                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          >mkdir -p {{ claudeHome }}</code
+                        >
+                        <button
+                          class="text-xs text-emerald-600 hover:underline dark:text-emerald-300"
+                          type="button"
+                          @click="copyAgyText(`mkdir -p ${claudeHome}`)"
+                        >
+                          复制
+                        </button>
+                      </div>
+                    </li>
+                    <li>
+                      <span class="font-medium">3. 以隔离 HOME 启动 Claude Code</span>
+                      <div class="mt-1 flex items-center gap-2">
+                        <code
+                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          >HOME={{ claudeHome }} claude</code
+                        >
+                        <button
+                          class="text-xs text-emerald-600 hover:underline dark:text-emerald-300"
+                          type="button"
+                          @click="copyAgyText(`HOME=${claudeHome} claude`)"
+                        >
+                          复制
+                        </button>
+                      </div>
+                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        远程执行请用 <code>ssh -t</code> 保留
+                        TTY。首次启动按提示选择主题与登录方式。
+                      </p>
+                    </li>
+                    <li>
+                      <span class="font-medium">4. 浏览器完成登录</span>
+                      <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                        选择「Claude account with subscription」（Pro/Max
+                        订阅账号），复制终端给出的授权 URL 到浏览器登录并授权，再把页面返回的
+                        Authorization Code 粘贴回终端。
+                      </p>
+                    </li>
+                    <li>
+                      <span class="font-medium">5. 验证登录并确认凭据落盘</span>
+                      <div class="mt-1 flex items-center gap-2">
+                        <code
+                          class="flex-1 rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-800"
+                          >HOME={{ claudeHome }} claude -p "hello world"</code
+                        >
+                        <button
+                          class="text-xs text-emerald-600 hover:underline dark:text-emerald-300"
+                          type="button"
+                          @click="copyAgyText(`HOME=${claudeHome} claude -p 'hello world'`)"
+                        >
+                          复制
+                        </button>
+                      </div>
+                      <p class="mt-1 break-all font-mono text-xs text-gray-600 dark:text-gray-400">
+                        {{ claudeCredentialsFile }}
+                      </p>
+                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        有正常回复且该文件存在即登录成功。回到本页面点击「从 .credentials.json
+                        读取凭据」；若提示默认路径不存在，在路径输入框填入上面的完整文件路径。
+                      </p>
+                    </li>
+                  </ol>
+                  <p class="mt-3 text-xs text-amber-700 dark:text-amber-300">
+                    <i class="fas fa-flask mr-1" />仅本推荐链路（安装 → 登录 → 读取凭据 →
+                    自动刷新）经过测试验证；其他添加方式未经过完整测试验证。
+                  </p>
                 </div>
 
                 <!-- 自定义路径输入 -->
@@ -4549,6 +4688,10 @@
                         type="text"
                       />
                     </div>
+                    <p class="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                      <i class="fas fa-flask mr-1" />仅推荐链路（服务器安装 Claude Code → 登录 → 从
+                      .credentials.json 读取凭据）经过测试验证。
+                    </p>
                   </div>
                 </div>
                 <!-- Other platforms: keep Refresh Token -->
@@ -5582,6 +5725,10 @@ const handleReadCredentials = async () => {
       // Sync to form
       form.value.accessToken = data.accessToken
       form.value.refreshToken = ''
+      // 记住实际读取成功的凭据文件路径，创建/更新时绑定到账号（推荐链路）
+      if (data.credentialsPath) {
+        credentialsPath.value = data.credentialsPath
+      }
 
       // Save custom path if provided
       if (credentialsPath.value && credentialsPath.value.trim()) {
@@ -6149,6 +6296,10 @@ const createAccount = async () => {
       data.axiosRefreshEnabled =
         !!form.value.axiosRefreshEnabled && !!form.value.axiosCloudflareConfirmed
       data.axiosCloudflareConfirmed = !!form.value.axiosCloudflareConfirmed
+      // 推荐链路：绑定实际读取成功的凭据文件路径，刷新时使用该文件与隔离 HOME
+      if (form.value.addType === 'manual' && credentialsLoaded.value && credentialsPath.value) {
+        data.credentialsPath = credentialsPath.value
+      }
     } else if (form.value.platform === 'gemini') {
       // Gemini手动模式需要构建geminiOauth对象
       const expiresInMs = form.value.refreshToken
@@ -6453,8 +6604,12 @@ const updateAccount = async () => {
         data.claudeAiOauth = {
           accessToken: trimmedAccessToken || '',
           refreshToken: trimmedRefreshToken || '',
-          expiresAt: Date.now() + expiresInMs,
+          expiresAt: credentialsExpiresAt.value || Date.now() + expiresInMs,
           scopes: props.account.scopes || [] // 保持原有的 scopes，如果没有则为空数组
+        }
+        // 重新读取凭据成功后，同步更新账号绑定的凭据文件路径
+        if (credentialsLoaded.value && credentialsPath.value) {
+          data.credentialsPath = credentialsPath.value
         }
       } else if (props.account.platform === 'gemini') {
         // Gemini需要构建geminiOauth对象
@@ -6921,6 +7076,21 @@ const regenerateAgyDir = () => {
 // 管理端常走 HTTP，需 execCommand('copy') 回退，否则复制必失败。
 const copyAgyText = (text) => copyText(text)
 regenerateAgyDir()
+
+// ===== Claude Code 推荐链路引导：隔离 HOME 目录（参考 agy CLI 接入方式）=====
+const CLAUDE_HOME_ROOT_BASE = '/opt/claude-accounts'
+const claudeHomeDirName = ref('')
+const claudeHome = computed(() =>
+  claudeHomeDirName.value ? `${CLAUDE_HOME_ROOT_BASE}/${claudeHomeDirName.value}` : ''
+)
+const claudeCredentialsFile = computed(() =>
+  claudeHome.value ? `${claudeHome.value}/.claude/.credentials.json` : ''
+)
+const regenerateClaudeHome = () => {
+  const uuid = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
+  claudeHomeDirName.value = `claude-${uuid.replace(/-/g, '').slice(0, 8)}`
+}
+regenerateClaudeHome()
 
 watch(
   () => form.value.platform,

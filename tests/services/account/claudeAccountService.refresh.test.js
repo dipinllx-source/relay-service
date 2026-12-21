@@ -399,6 +399,75 @@ describe('refreshTokenViaCredentials', () => {
     // Verifies the warning path doesn't break the flow.
   })
 
+  // ---------- 10.x 推荐链路：账号绑定凭据文件 + 隔离 HOME ----------
+
+  test('10.1 account-bound credentialsPath overrides global path', async () => {
+    const boundPath = '/opt/claude-accounts/claude-abc12345/.claude/.credentials.json'
+    redis.getClaudeAccount.mockResolvedValue(makeAccountData({ credentialsPath: boundPath }))
+    let count = 0
+    fs.statSync.mockImplementation(() => {
+      count++
+      return { mtimeMs: count === 1 ? 1000 : 2000 }
+    })
+
+    const result = await claudeAccountService.refreshTokenViaCredentials(
+      ACCOUNT_ID,
+      'cache_expired'
+    )
+
+    expect(result.success).toBe(true)
+    expect(claudeAccountService.getCredentialsPath).not.toHaveBeenCalled()
+    expect(fs.existsSync).toHaveBeenCalledWith(boundPath)
+    expect(fs.readFileSync).toHaveBeenCalledWith(boundPath, 'utf-8')
+  })
+
+  test('10.2 isolated HOME derived from bound credentials path is passed to CLI env', async () => {
+    const boundPath = '/opt/claude-accounts/claude-abc12345/.claude/.credentials.json'
+    redis.getClaudeAccount.mockResolvedValue(makeAccountData({ credentialsPath: boundPath }))
+    let count = 0
+    fs.statSync.mockImplementation(() => {
+      count++
+      return { mtimeMs: count === 1 ? 1000 : 2000 }
+    })
+
+    await claudeAccountService.refreshTokenViaCredentials(ACCOUNT_ID, 'cache_expired')
+
+    expect(execFile).toHaveBeenCalledTimes(1)
+    const [, , opts] = execFile.mock.calls[0]
+    expect(opts.env.HOME).toBe('/opt/claude-accounts/claude-abc12345')
+  })
+
+  test('10.3 credentials under process HOME keeps env unchanged (legacy behavior)', async () => {
+    const originalHome = process.env.HOME
+    process.env.HOME = '/tmp'
+    try {
+      let count = 0
+      fs.statSync.mockImplementation(() => {
+        count++
+        return { mtimeMs: count === 1 ? 1000 : 2000 }
+      })
+
+      await claudeAccountService.refreshTokenViaCredentials(ACCOUNT_ID, 'cache_expired')
+
+      expect(execFile).toHaveBeenCalledTimes(1)
+      const [, , opts] = execFile.mock.calls[0]
+      // FILE_PATH = /tmp/.claude/.credentials.json → derived HOME == process HOME → env untouched
+      expect(opts.env).toBe(process.env)
+    } finally {
+      process.env.HOME = originalHome
+    }
+  })
+
+  test('10.4 _deriveClaudeHome returns null for non-standard layout', () => {
+    expect(claudeAccountService._deriveClaudeHome('/data/custom-token.json')).toBeNull()
+    expect(claudeAccountService._deriveClaudeHome('/data/creds/.credentials.json')).toBeNull()
+    expect(claudeAccountService._deriveClaudeHome('')).toBeNull()
+    expect(claudeAccountService._deriveClaudeHome(null)).toBeNull()
+    expect(
+      claudeAccountService._deriveClaudeHome('/opt/claude-accounts/c1/.claude/.credentials.json')
+    ).toBe('/opt/claude-accounts/c1')
+  })
+
   // ---------- 8.x axios opt-in gating + Cloudflare detection ----------
 
   test('8.2 axios disabled + CLI ×3 all no-op → cli_no_op → status=error + CLI_NO_OP webhook', async () => {

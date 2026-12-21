@@ -629,7 +629,8 @@ router.post('/claude-accounts', authenticateAdmin, async (req, res) => {
       interceptWarmup,
       disableTempUnavailable,
       tempUnavailable503TtlSeconds,
-      tempUnavailable5xxTtlSeconds
+      tempUnavailable5xxTtlSeconds,
+      credentialsPath
     } = req.body
 
     if (!name) {
@@ -668,6 +669,16 @@ router.post('/claude-accounts', authenticateAdmin, async (req, res) => {
       return res.status(400).json({ error: tempUnavailablePolicyError })
     }
 
+    // 推荐链路：账号绑定 .credentials.json 文件路径（隔离 HOME 多账号），仅接受绝对路径
+    if (
+      credentialsPath !== undefined &&
+      credentialsPath !== null &&
+      credentialsPath !== '' &&
+      (typeof credentialsPath !== 'string' || !credentialsPath.trim().startsWith('/'))
+    ) {
+      return res.status(400).json({ error: 'credentialsPath must be an absolute file path' })
+    }
+
     const newAccount = await claudeAccountService.createAccount({
       name,
       description,
@@ -691,7 +702,8 @@ router.post('/claude-accounts', authenticateAdmin, async (req, res) => {
       interceptWarmup: interceptWarmup === true, // 拦截预热请求：默认为false
       disableTempUnavailable: normalizedTempUnavailablePolicy.disableTempUnavailable,
       tempUnavailable503TtlSeconds: normalizedTempUnavailablePolicy.tempUnavailable503TtlSeconds,
-      tempUnavailable5xxTtlSeconds: normalizedTempUnavailablePolicy.tempUnavailable5xxTtlSeconds
+      tempUnavailable5xxTtlSeconds: normalizedTempUnavailablePolicy.tempUnavailable5xxTtlSeconds,
+      credentialsPath: typeof credentialsPath === 'string' ? credentialsPath.trim() : ''
     })
 
     // 如果是分组类型，将账户添加到分组
@@ -724,6 +736,20 @@ router.put('/claude-accounts/:accountId', authenticateAdmin, async (req, res) =>
 
     // ✅ 【修改】映射字段名：前端的 expiresAt -> 后端的 subscriptionExpiresAt（提前到参数验证之前）
     const mappedUpdates = mapExpiryField(updates, 'Claude', accountId)
+
+    // 推荐链路：更新账号绑定的凭据文件路径时，仅接受绝对路径（空字符串=解除绑定跟随全局）
+    if (
+      mappedUpdates.credentialsPath !== undefined &&
+      mappedUpdates.credentialsPath !== null &&
+      mappedUpdates.credentialsPath !== '' &&
+      (typeof mappedUpdates.credentialsPath !== 'string' ||
+        !mappedUpdates.credentialsPath.trim().startsWith('/'))
+    ) {
+      return res.status(400).json({ error: 'credentialsPath must be an absolute file path' })
+    }
+    if (typeof mappedUpdates.credentialsPath === 'string') {
+      mappedUpdates.credentialsPath = mappedUpdates.credentialsPath.trim()
+    }
 
     // 验证priority的有效性
     if (
@@ -922,14 +948,15 @@ router.post('/claude-accounts/update-all-profiles', authenticateAdmin, async (re
   }
 })
 
-
 // 读取 .credentials.json 文件获取 Access Token 和 expiresAt
 router.post('/claude-accounts/read-credentials', authenticateAdmin, async (req, res) => {
   try {
     const { credentialsPath } = req.body
     const credentials = await claudeAccountService.readCredentialsFile(credentialsPath || null)
     const maskedToken = credentials.accessToken
-      ? credentials.accessToken.substring(0, 20) + '...' + credentials.accessToken.substring(credentials.accessToken.length - 10)
+      ? `${credentials.accessToken.substring(0, 20)}...${credentials.accessToken.substring(
+          credentials.accessToken.length - 10
+        )}`
       : ''
     logger.success('Admin read credentials file successfully')
     return res.json({
@@ -969,7 +996,11 @@ router.get('/claude-accounts/credentials-path', authenticateAdmin, async (req, r
 router.post('/claude-accounts/credentials-path', authenticateAdmin, async (req, res) => {
   try {
     const { credentialsPath } = req.body
-    if (!credentialsPath || typeof credentialsPath !== 'string' || credentialsPath.trim().length === 0) {
+    if (
+      !credentialsPath ||
+      typeof credentialsPath !== 'string' ||
+      credentialsPath.trim().length === 0
+    ) {
       return res.status(400).json({ error: 'credentialsPath is required' })
     }
     await claudeAccountService.setCredentialsPath(credentialsPath.trim())
@@ -980,18 +1011,23 @@ router.post('/claude-accounts/credentials-path', authenticateAdmin, async (req, 
 })
 
 // 通过 credentials 文件刷新账户 token
-router.post('/claude-accounts/:accountId/refresh-via-credentials', authenticateAdmin, async (req, res) => {
-  try {
-    const { accountId } = req.params
-    const result = await claudeAccountService.refreshTokenViaCredentials(accountId)
-    logger.success(`Admin refreshed token via credentials for account: ${accountId}`)
-    return res.json({ success: true, data: result })
-  } catch (error) {
-    logger.error('Failed to refresh token via credentials:', error)
-    return res.status(500).json({ error: 'Failed to refresh token via credentials', message: error.message })
+router.post(
+  '/claude-accounts/:accountId/refresh-via-credentials',
+  authenticateAdmin,
+  async (req, res) => {
+    try {
+      const { accountId } = req.params
+      const result = await claudeAccountService.refreshTokenViaCredentials(accountId)
+      logger.success(`Admin refreshed token via credentials for account: ${accountId}`)
+      return res.json({ success: true, data: result })
+    } catch (error) {
+      logger.error('Failed to refresh token via credentials:', error)
+      return res
+        .status(500)
+        .json({ error: 'Failed to refresh token via credentials', message: error.message })
+    }
   }
-})
-
+)
 
 // 刷新Claude账户token
 router.post('/claude-accounts/:accountId/refresh', authenticateAdmin, async (req, res) => {

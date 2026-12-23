@@ -1,489 +1,460 @@
 <template>
   <div class="upstream-health-container space-y-4 sm:space-y-6">
-    <!-- 模块切换：上游异常 / 缓存命中 -->
-    <div class="uh-module-switch">
-      <button
-        v-for="m in modules"
-        :key="m.key"
-        :class="['uh-module-btn', activeModule === m.key ? 'uh-module-btn--active' : '']"
-        @click="switchModule(m.key)"
-      >
-        <i :class="m.icon" />
-        <span>{{ m.label }}</span>
-      </button>
-    </div>
-
-    <CacheHitPanel v-if="activeModule === 'cache'" />
-
-    <template v-else>
-      <!-- 概览 -->
-      <div class="card p-4 sm:p-6">
-        <div class="mb-4 flex flex-col gap-3 sm:mb-6 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-              <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100 sm:text-xl">
-                上游健康
-              </h3>
+    <!-- 概览 -->
+    <div class="card p-4 sm:p-6">
+      <div class="mb-4 flex flex-col gap-3 sm:mb-6 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100 sm:text-xl">上游健康</h3>
+            <span
+              :class="[
+                'inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold',
+                settings.enabled
+                  ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
+                  : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+              ]"
+            >
               <span
                 :class="[
-                  'inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold',
-                  settings.enabled
-                    ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
-                    : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+                  'mr-2 h-2 w-2 rounded-full',
+                  settings.enabled ? 'bg-green-500' : 'bg-gray-400'
                 ]"
-              >
-                <span
-                  :class="[
-                    'mr-2 h-2 w-2 rounded-full',
-                    settings.enabled ? 'bg-green-500' : 'bg-gray-400'
-                  ]"
-                />
-                {{ settings.enabled ? '记录中' : '已暂停' }}
-              </span>
-              <span
-                class="inline-flex items-center rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
-              >
-                明细保留 {{ formatNumber(settings.maxEvents) }} 条
-              </span>
-              <span
-                class="inline-flex items-center rounded-full bg-indigo-100 px-3 py-1 text-xs font-semibold text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300"
-              >
-                报表保留 {{ settings.reportRetentionDays }} 天
-              </span>
-            </div>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 sm:text-base">
-              记录被上游限流、过载、5xx、超时、鉴权失败和网络中断等异常；每天 00:05
-              自动生成前一天的异常报表。
-            </p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button class="btn-md uh-ghost-btn" :disabled="loading" @click="refreshAll">
-              <i :class="['fas text-blue-500', loading ? 'fa-spinner fa-spin' : 'fa-sync-alt']" />
-              <span>刷新</span>
-            </button>
-            <button class="btn-md uh-ghost-btn" @click="openSettings">
-              <i class="fas fa-cog text-gray-500" />
-              <span>设置</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <div class="summary-card">
-            <p class="summary-label">今日异常</p>
-            <p class="summary-value">{{ formatNumber(overview.today.total) }}</p>
-            <p class="summary-sub">
-              昨日 {{ formatNumber(overview.yesterday ? overview.yesterday.total : 0) }}
-            </p>
-          </div>
-          <div class="summary-card">
-            <p class="summary-label">今日限流</p>
-            <p class="summary-value text-amber-600 dark:text-amber-400">
-              {{ formatNumber(todayCount('rate_limit')) }}
-            </p>
-            <p class="summary-sub">429 / usage_limit_reached</p>
-          </div>
-          <div class="summary-card">
-            <p class="summary-label">今日过载 / 不可用</p>
-            <p class="summary-value text-orange-600 dark:text-orange-400">
-              {{ formatNumber(todayCount('overloaded') + todayCount('unavailable')) }}
-            </p>
-            <p class="summary-sub">529 / 503 / server_is_overloaded</p>
-          </div>
-          <div class="summary-card">
-            <p class="summary-label">今日其他异常</p>
-            <p class="summary-value text-red-600 dark:text-red-400">
-              {{
-                formatNumber(
-                  todayCount('server_error') +
-                    todayCount('timeout') +
-                    todayCount('auth') +
-                    todayCount('network')
-                )
-              }}
-            </p>
-            <p class="summary-sub">5xx / 超时 / 鉴权 / 网络</p>
-          </div>
-          <div class="summary-card">
-            <p class="summary-label">最近一次异常</p>
-            <p class="summary-value text-base sm:text-lg">
-              {{ overview.today.lastAt ? formatDate(overview.today.lastAt, 'HH:mm:ss') : '—' }}
-            </p>
-            <p class="summary-sub">
-              明细已保留 {{ formatNumber(overview.storedEvents) }} /
-              {{ formatNumber(settings.maxEvents) }}
-            </p>
-          </div>
-        </div>
-
-        <!-- 最近 14 天趋势 -->
-        <div class="mt-5">
-          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p class="text-sm font-semibold text-gray-700 dark:text-gray-300">最近 14 天</p>
-            <div class="flex flex-wrap items-center gap-3">
-              <span
-                v-for="c in categories"
-                :key="c.key"
-                class="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400"
-              >
-                <span
-                  class="h-2.5 w-2.5 rounded-sm"
-                  :style="{ background: categoryColor(c.key) }"
-                />
-                {{ c.label }}
-              </span>
-            </div>
-          </div>
-          <div class="trend-chart">
-            <div
-              v-for="day in overview.trend"
-              :key="day.date"
-              class="trend-col"
-              :title="trendTooltip(day)"
-              @click="openReport(day.date)"
+              />
+              {{ settings.enabled ? '记录中' : '已暂停' }}
+            </span>
+            <span
+              class="inline-flex items-center rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
             >
-              <span class="trend-total">{{ day.total || '' }}</span>
-              <div class="trend-bar" :style="{ height: barHeight(day.total) }">
-                <div
-                  v-for="c in categories"
-                  v-show="day.byCategory[c.key]"
-                  :key="c.key"
-                  :style="{
-                    flexGrow: day.byCategory[c.key] || 0,
-                    background: categoryColor(c.key)
-                  }"
-                />
-              </div>
-              <span class="trend-label">{{ day.date.slice(5) }}</span>
-            </div>
+              明细保留 {{ formatNumber(settings.maxEvents) }} 条
+            </span>
+            <span
+              class="inline-flex items-center rounded-full bg-indigo-100 px-3 py-1 text-xs font-semibold text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300"
+            >
+              报表保留 {{ settings.reportRetentionDays }} 天
+            </span>
           </div>
+          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 sm:text-base">
+            记录被上游限流、过载、5xx、超时、鉴权失败和网络中断等异常；每天 00:05
+            自动生成前一天的异常报表。
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="btn-md uh-ghost-btn" :disabled="loading" @click="refreshAll">
+            <i :class="['fas text-blue-500', loading ? 'fa-spinner fa-spin' : 'fa-sync-alt']" />
+            <span>刷新</span>
+          </button>
+          <button class="btn-md uh-ghost-btn" @click="openSettings">
+            <i class="fas fa-cog text-gray-500" />
+            <span>设置</span>
+          </button>
         </div>
       </div>
 
-      <!-- 明细 / 报表 -->
-      <div class="card p-4 sm:p-6">
-        <div
-          class="mb-4 flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3 dark:border-gray-700"
-        >
-          <button
-            v-for="t in tabs"
-            :key="t.key"
-            :class="['uh-tab', activeTab === t.key ? 'uh-tab--active' : '']"
-            @click="switchTab(t.key)"
+      <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div class="summary-card">
+          <p class="summary-label">今日异常</p>
+          <p class="summary-value">{{ formatNumber(overview.today.total) }}</p>
+          <p class="summary-sub">
+            昨日 {{ formatNumber(overview.yesterday ? overview.yesterday.total : 0) }}
+          </p>
+        </div>
+        <div class="summary-card">
+          <p class="summary-label">今日限流</p>
+          <p class="summary-value text-amber-600 dark:text-amber-400">
+            {{ formatNumber(todayCount('rate_limit')) }}
+          </p>
+          <p class="summary-sub">429 / usage_limit_reached</p>
+        </div>
+        <div class="summary-card">
+          <p class="summary-label">今日过载 / 不可用</p>
+          <p class="summary-value text-orange-600 dark:text-orange-400">
+            {{ formatNumber(todayCount('overloaded') + todayCount('unavailable')) }}
+          </p>
+          <p class="summary-sub">529 / 503 / server_is_overloaded</p>
+        </div>
+        <div class="summary-card">
+          <p class="summary-label">今日其他异常</p>
+          <p class="summary-value text-red-600 dark:text-red-400">
+            {{
+              formatNumber(
+                todayCount('server_error') +
+                  todayCount('timeout') +
+                  todayCount('auth') +
+                  todayCount('network')
+              )
+            }}
+          </p>
+          <p class="summary-sub">5xx / 超时 / 鉴权 / 网络</p>
+        </div>
+        <div class="summary-card">
+          <p class="summary-label">最近一次异常</p>
+          <p class="summary-value text-base sm:text-lg">
+            {{ overview.today.lastAt ? formatDate(overview.today.lastAt, 'HH:mm:ss') : '—' }}
+          </p>
+          <p class="summary-sub">
+            明细已保留 {{ formatNumber(overview.storedEvents) }} /
+            {{ formatNumber(settings.maxEvents) }}
+          </p>
+        </div>
+      </div>
+
+      <!-- 最近 14 天趋势 -->
+      <div class="mt-5">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <p class="text-sm font-semibold text-gray-700 dark:text-gray-300">最近 14 天</p>
+          <div class="flex flex-wrap items-center gap-3">
+            <span
+              v-for="c in categories"
+              :key="c.key"
+              class="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400"
+            >
+              <span class="h-2.5 w-2.5 rounded-sm" :style="{ background: categoryColor(c.key) }" />
+              {{ c.label }}
+            </span>
+          </div>
+        </div>
+        <div class="trend-chart">
+          <div
+            v-for="day in overview.trend"
+            :key="day.date"
+            class="trend-col"
+            :title="trendTooltip(day)"
+            @click="openReport(day.date)"
           >
-            <i :class="t.icon" />
-            <span>{{ t.label }}</span>
+            <span class="trend-total">{{ day.total || '' }}</span>
+            <div class="trend-bar" :style="{ height: barHeight(day.total) }">
+              <div
+                v-for="c in categories"
+                v-show="day.byCategory[c.key]"
+                :key="c.key"
+                :style="{
+                  flexGrow: day.byCategory[c.key] || 0,
+                  background: categoryColor(c.key)
+                }"
+              />
+            </div>
+            <span class="trend-label">{{ day.date.slice(5) }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 明细 / 报表 -->
+    <div class="card p-4 sm:p-6">
+      <div
+        class="mb-4 flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3 dark:border-gray-700"
+      >
+        <button
+          v-for="t in tabs"
+          :key="t.key"
+          :class="['uh-tab', activeTab === t.key ? 'uh-tab--active' : '']"
+          @click="switchTab(t.key)"
+        >
+          <i :class="t.icon" />
+          <span>{{ t.label }}</span>
+        </button>
+      </div>
+
+      <!-- 异常明细 -->
+      <div v-if="activeTab === 'events'">
+        <div class="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-[180px_180px_minmax(0,1fr)_auto]">
+          <el-select
+            v-model="filters.category"
+            class="uh-control w-full"
+            clearable
+            placeholder="全部类别"
+          >
+            <el-option v-for="c in categories" :key="c.key" :label="c.label" :value="c.key" />
+          </el-select>
+          <el-select
+            v-model="filters.platform"
+            class="uh-control w-full"
+            clearable
+            placeholder="全部平台"
+          >
+            <el-option v-for="p in platformOptions" :key="p" :label="p" :value="p" />
+          </el-select>
+          <el-input
+            v-model="filters.keyword"
+            class="uh-control w-full"
+            clearable
+            placeholder="搜索账户 / API Key / 模型 / 错误码 / 信息"
+          >
+            <template #prefix>
+              <i class="fas fa-search text-cyan-500" />
+            </template>
+          </el-input>
+          <button
+            class="btn-md uh-ghost-btn"
+            :disabled="eventsTotalStored === 0"
+            @click="showClearConfirm = true"
+          >
+            <i class="fas fa-trash-alt text-red-500" />
+            <span>清空明细</span>
           </button>
         </div>
 
-        <!-- 异常明细 -->
-        <div v-if="activeTab === 'events'">
-          <div class="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-[180px_180px_minmax(0,1fr)_auto]">
-            <el-select
-              v-model="filters.category"
-              class="uh-control w-full"
-              clearable
-              placeholder="全部类别"
-            >
-              <el-option v-for="c in categories" :key="c.key" :label="c.label" :value="c.key" />
-            </el-select>
-            <el-select
-              v-model="filters.platform"
-              class="uh-control w-full"
-              clearable
-              placeholder="全部平台"
-            >
-              <el-option v-for="p in platformOptions" :key="p" :label="p" :value="p" />
-            </el-select>
-            <el-input
-              v-model="filters.keyword"
-              class="uh-control w-full"
-              clearable
-              placeholder="搜索账户 / API Key / 模型 / 错误码 / 信息"
-            >
-              <template #prefix>
-                <i class="fas fa-search text-cyan-500" />
-              </template>
-            </el-input>
-            <button
-              class="btn-md uh-ghost-btn"
-              :disabled="eventsTotalStored === 0"
-              @click="showClearConfirm = true"
-            >
-              <i class="fas fa-trash-alt text-red-500" />
-              <span>清空明细</span>
-            </button>
-          </div>
-
-          <div
-            v-if="!eventsLoading && events.length === 0"
-            class="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 py-12 text-gray-500 dark:border-gray-700 dark:text-gray-400"
-          >
-            <i class="fas fa-heartbeat mb-3 text-3xl text-green-500" />
-            <p class="text-sm">{{ hasFilters ? '没有符合条件的异常' : '暂无上游异常记录' }}</p>
-          </div>
-
-          <div
-            v-else
-            class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700"
-          >
-            <table
-              class="w-full min-w-[1100px] divide-y divide-gray-200 text-sm dark:divide-gray-700"
-            >
-              <thead class="bg-gray-50 dark:bg-gray-800">
-                <tr>
-                  <th class="uh-th w-[150px]">时间</th>
-                  <th class="uh-th w-[96px]">类别</th>
-                  <th class="uh-th w-[120px]">平台 / 通道</th>
-                  <th class="uh-th w-[170px]">状态 / 错误码</th>
-                  <th class="uh-th w-[150px]">账户</th>
-                  <th class="uh-th w-[130px]">API Key</th>
-                  <th class="uh-th w-[120px]">模型</th>
-                  <th class="uh-th">信息</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
-                <tr
-                  v-for="e in events"
-                  :key="e.id"
-                  class="hover:bg-gray-50/80 dark:hover:bg-gray-800/60"
-                >
-                  <td class="uh-td whitespace-nowrap font-mono text-xs">
-                    {{ formatDate(e.ts, 'MM-DD HH:mm:ss') }}
-                  </td>
-                  <td class="uh-td">
-                    <span class="uh-badge" :style="badgeStyle(e.category)">
-                      {{ categoryLabel(e.category) }}
-                    </span>
-                  </td>
-                  <td class="uh-td whitespace-nowrap">
-                    {{ e.platform }}<span class="text-gray-400"> / {{ e.channel }}</span>
-                  </td>
-                  <td class="uh-td">
-                    <span v-if="e.status" class="font-mono font-semibold">{{ e.status }}</span>
-                    <span v-if="e.status && e.code" class="text-gray-400"> · </span>
-                    <span v-if="e.code" class="break-all font-mono text-xs">{{ e.code }}</span>
-                    <span v-if="!e.status && !e.code" class="text-gray-400">—</span>
-                  </td>
-                  <td class="uh-td truncate" :title="e.accountId || ''">
-                    {{ e.accountName || shortId(e.accountId) }}
-                  </td>
-                  <td class="uh-td truncate">{{ e.apiKeyName || '—' }}</td>
-                  <td class="uh-td truncate font-mono text-xs">{{ e.model || '—' }}</td>
-                  <td class="uh-td">
-                    <el-tooltip
-                      :disabled="!e.message && !e.userAgent"
-                      placement="top"
-                      :show-after="300"
-                    >
-                      <template #content>
-                        <div class="max-w-md whitespace-pre-wrap break-all text-xs leading-relaxed">
-                          <div v-if="e.message">{{ e.message }}</div>
-                          <div v-if="e.resetsInSeconds" class="mt-1">
-                            重置剩余：{{ formatDuration(e.resetsInSeconds) }}
-                          </div>
-                          <div v-if="e.path" class="mt-1 opacity-80">接口：{{ e.path }}</div>
-                          <div v-if="e.userAgent" class="mt-1 opacity-80">
-                            UA：{{ e.userAgent }}
-                          </div>
-                        </div>
-                      </template>
-                      <span class="line-clamp-2 break-all text-gray-700 dark:text-gray-300">
-                        {{ e.message || '—' }}
-                      </span>
-                    </el-tooltip>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div
-            v-if="eventsTotal > 0"
-            class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600 dark:text-gray-400"
-          >
-            <span>
-              共 {{ formatNumber(eventsTotal) }} 条{{ hasFilters ? '（已筛选）' : '' }}，第
-              {{ page }} / {{ totalPages }} 页
-            </span>
-            <div class="flex items-center gap-2">
-              <button class="btn-sm uh-ghost-btn" :disabled="page <= 1" @click="changePage(-1)">
-                <i class="fas fa-chevron-left" />
-                上一页
-              </button>
-              <button
-                class="btn-sm uh-ghost-btn"
-                :disabled="page >= totalPages"
-                @click="changePage(1)"
-              >
-                下一页
-                <i class="fas fa-chevron-right" />
-              </button>
-            </div>
-          </div>
+        <div
+          v-if="!eventsLoading && events.length === 0"
+          class="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 py-12 text-gray-500 dark:border-gray-700 dark:text-gray-400"
+        >
+          <i class="fas fa-heartbeat mb-3 text-3xl text-green-500" />
+          <p class="text-sm">{{ hasFilters ? '没有符合条件的异常' : '暂无上游异常记录' }}</p>
         </div>
 
-        <!-- 每日报表 -->
-        <div v-else class="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
-          <div class="space-y-2">
-            <button
-              v-for="r in reportList"
-              :key="r.date"
-              :class="['uh-report-item', selectedDate === r.date ? 'uh-report-item--active' : '']"
-              @click="openReport(r.date)"
-            >
-              <div class="flex items-center justify-between">
-                <span class="font-semibold">{{ r.date }}</span>
-                <span class="font-mono text-sm font-bold">{{ formatNumber(r.total) }}</span>
-              </div>
-              <div class="mt-1 flex items-center justify-between text-xs text-gray-500">
-                <span>{{ r.live ? '今天 · 实时' : topCategoryText(r.byCategory) }}</span>
-                <span v-if="r.changePercent !== null && r.changePercent !== undefined">
-                  {{ formatChange(r.changePercent) }}
-                </span>
-              </div>
-            </button>
-            <p v-if="reportList.length <= 1" class="px-1 text-xs text-gray-500 dark:text-gray-400">
-              历史报表在每天 00:05 生成；也可以在右侧手动生成某一天的报表。
-            </p>
-          </div>
-
-          <div v-if="reportLoading" class="py-16 text-center text-gray-500">
-            <i class="fas fa-spinner fa-spin mr-2" />加载中…
-          </div>
-          <div v-else-if="report" class="min-w-0 space-y-4">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <h4 class="text-lg font-bold text-gray-900 dark:text-gray-100">
-                    {{ report.date }} 异常报表
-                  </h4>
-                  <span
-                    v-if="report.live"
-                    class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
-                  >
-                    实时预览（未存档）
+        <div v-else class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
+          <table
+            class="w-full min-w-[1100px] divide-y divide-gray-200 text-sm dark:divide-gray-700"
+          >
+            <thead class="bg-gray-50 dark:bg-gray-800">
+              <tr>
+                <th class="uh-th w-[150px]">时间</th>
+                <th class="uh-th w-[96px]">类别</th>
+                <th class="uh-th w-[120px]">平台 / 通道</th>
+                <th class="uh-th w-[170px]">状态 / 错误码</th>
+                <th class="uh-th w-[150px]">账户</th>
+                <th class="uh-th w-[130px]">API Key</th>
+                <th class="uh-th w-[120px]">模型</th>
+                <th class="uh-th">信息</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+              <tr
+                v-for="e in events"
+                :key="e.id"
+                class="hover:bg-gray-50/80 dark:hover:bg-gray-800/60"
+              >
+                <td class="uh-td whitespace-nowrap font-mono text-xs">
+                  {{ formatDate(e.ts, 'MM-DD HH:mm:ss') }}
+                </td>
+                <td class="uh-td">
+                  <span class="uh-badge" :style="badgeStyle(e.category)">
+                    {{ categoryLabel(e.category) }}
                   </span>
-                </div>
-                <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                  共
-                  <b class="text-gray-900 dark:text-gray-100">{{ formatNumber(report.total) }}</b>
-                  次
-                  <template v-if="report.previousTotal !== null">
-                    ，前一天 {{ formatNumber(report.previousTotal) }} 次
-                    <template v-if="report.changePercent !== null">
-                      （{{ formatChange(report.changePercent) }}）
-                    </template>
-                  </template>
-                  <template v-if="report.firstAt">
-                    ，首次 {{ formatDate(report.firstAt, 'HH:mm:ss') }}，最后
-                    {{ formatDate(report.lastAt, 'HH:mm:ss') }}
-                  </template>
-                </p>
-                <p v-if="!report.live" class="mt-0.5 text-xs text-gray-500">
-                  生成于 {{ formatDate(report.generatedAt) }}
-                </p>
-              </div>
-              <button class="btn-md uh-ghost-btn" :disabled="generating" @click="regenerate">
-                <i
-                  :class="['fas text-indigo-500', generating ? 'fa-spinner fa-spin' : 'fa-redo']"
-                />
-                <span>{{ report.live ? '生成并存档' : '重新生成' }}</span>
-              </button>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
-              <div v-for="c in categories" :key="c.key" class="uh-mini-card">
-                <span class="uh-badge" :style="badgeStyle(c.key)">{{ c.label }}</span>
-                <p class="mt-2 text-xl font-bold text-gray-900 dark:text-gray-100">
-                  {{ formatNumber(report.byCategory[c.key] || 0) }}
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <p class="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">按小时分布</p>
-              <div class="hour-chart">
-                <div
-                  v-for="(count, hour) in report.byHour"
-                  :key="hour"
-                  class="hour-col"
-                  :title="`${hour}:00 - ${hour}:59  ${count} 次`"
-                >
-                  <div class="hour-bar" :style="{ height: hourBarHeight(count) }" />
-                  <span class="hour-label">{{ hour }}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="grid gap-4 xl:grid-cols-2">
-              <div class="uh-panel">
-                <p class="uh-panel-title">账户 Top</p>
-                <div v-if="!report.topAccounts.length" class="uh-empty">无</div>
-                <div v-for="a in report.topAccounts" :key="a.id" class="uh-row">
-                  <span class="truncate" :title="a.id">
-                    {{ a.name || shortId(a.id) }}
-                    <span v-if="a.platform" class="text-xs text-gray-400">· {{ a.platform }}</span>
-                  </span>
-                  <span class="font-mono font-semibold">{{ formatNumber(a.count) }}</span>
-                </div>
-              </div>
-              <div class="uh-panel">
-                <p class="uh-panel-title">API Key Top</p>
-                <div v-if="!report.topApiKeys.length" class="uh-empty">无</div>
-                <div v-for="k in report.topApiKeys" :key="k.id" class="uh-row">
-                  <span class="truncate">{{ k.name || shortId(k.id) }}</span>
-                  <span class="font-mono font-semibold">{{ formatNumber(k.count) }}</span>
-                </div>
-              </div>
-              <div class="uh-panel">
-                <p class="uh-panel-title">平台 / 状态码</p>
-                <div v-if="!Object.keys(report.byPlatform).length" class="uh-empty">无</div>
-                <div v-for="(count, p) in report.byPlatform" :key="`p-${p}`" class="uh-row">
-                  <span>{{ p }}</span>
-                  <span class="font-mono font-semibold">{{ formatNumber(count) }}</span>
-                </div>
-                <div
-                  v-for="(count, s) in report.byStatus"
-                  :key="`s-${s}`"
-                  class="uh-row text-gray-600 dark:text-gray-400"
-                >
-                  <span class="font-mono">HTTP {{ s }}</span>
-                  <span class="font-mono">{{ formatNumber(count) }}</span>
-                </div>
-              </div>
-              <div class="uh-panel">
-                <p class="uh-panel-title">错误码 Top</p>
-                <div v-if="!report.topCodes.length" class="uh-empty">无</div>
-                <div v-for="c in report.topCodes" :key="c.code" class="uh-row">
-                  <span class="truncate font-mono text-xs">{{ c.code }}</span>
-                  <span class="font-mono font-semibold">{{ formatNumber(c.count) }}</span>
-                </div>
-              </div>
-            </div>
-
-            <div v-if="report.samples && report.samples.length" class="uh-panel">
-              <p class="uh-panel-title">当天样本（最新 {{ report.samples.length }} 条）</p>
-              <div v-for="e in report.samples" :key="e.id" class="uh-sample">
-                <span class="whitespace-nowrap font-mono text-xs text-gray-500">
-                  {{ formatDate(e.ts, 'HH:mm:ss') }}
-                </span>
-                <span class="uh-badge" :style="badgeStyle(e.category)">
-                  {{ categoryLabel(e.category) }}
-                </span>
-                <span class="whitespace-nowrap text-xs text-gray-500">
+                </td>
+                <td class="uh-td whitespace-nowrap">
+                  {{ e.platform }}<span class="text-gray-400"> / {{ e.channel }}</span>
+                </td>
+                <td class="uh-td">
+                  <span v-if="e.status" class="font-mono font-semibold">{{ e.status }}</span>
+                  <span v-if="e.status && e.code" class="text-gray-400"> · </span>
+                  <span v-if="e.code" class="break-all font-mono text-xs">{{ e.code }}</span>
+                  <span v-if="!e.status && !e.code" class="text-gray-400">—</span>
+                </td>
+                <td class="uh-td truncate" :title="e.accountId || ''">
                   {{ e.accountName || shortId(e.accountId) }}
-                  <template v-if="e.apiKeyName"> · {{ e.apiKeyName }}</template>
-                </span>
-                <span class="min-w-0 flex-1 truncate text-gray-700 dark:text-gray-300">
-                  {{ [e.status, e.code, e.message].filter(Boolean).join(' · ') }}
+                </td>
+                <td class="uh-td truncate">{{ e.apiKeyName || '—' }}</td>
+                <td class="uh-td truncate font-mono text-xs">{{ e.model || '—' }}</td>
+                <td class="uh-td">
+                  <el-tooltip
+                    :disabled="!e.message && !e.userAgent"
+                    placement="top"
+                    :show-after="300"
+                  >
+                    <template #content>
+                      <div class="max-w-md whitespace-pre-wrap break-all text-xs leading-relaxed">
+                        <div v-if="e.message">{{ e.message }}</div>
+                        <div v-if="e.resetsInSeconds" class="mt-1">
+                          重置剩余：{{ formatDuration(e.resetsInSeconds) }}
+                        </div>
+                        <div v-if="e.path" class="mt-1 opacity-80">接口：{{ e.path }}</div>
+                        <div v-if="e.userAgent" class="mt-1 opacity-80">UA：{{ e.userAgent }}</div>
+                      </div>
+                    </template>
+                    <span class="line-clamp-2 break-all text-gray-700 dark:text-gray-300">
+                      {{ e.message || '—' }}
+                    </span>
+                  </el-tooltip>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div
+          v-if="eventsTotal > 0"
+          class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600 dark:text-gray-400"
+        >
+          <span>
+            共 {{ formatNumber(eventsTotal) }} 条{{ hasFilters ? '（已筛选）' : '' }}，第
+            {{ page }} / {{ totalPages }} 页
+          </span>
+          <div class="flex items-center gap-2">
+            <button class="btn-sm uh-ghost-btn" :disabled="page <= 1" @click="changePage(-1)">
+              <i class="fas fa-chevron-left" />
+              上一页
+            </button>
+            <button
+              class="btn-sm uh-ghost-btn"
+              :disabled="page >= totalPages"
+              @click="changePage(1)"
+            >
+              下一页
+              <i class="fas fa-chevron-right" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 每日报表 -->
+      <div v-else class="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <div class="space-y-2">
+          <button
+            v-for="r in reportList"
+            :key="r.date"
+            :class="['uh-report-item', selectedDate === r.date ? 'uh-report-item--active' : '']"
+            @click="openReport(r.date)"
+          >
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">{{ r.date }}</span>
+              <span class="font-mono text-sm font-bold">{{ formatNumber(r.total) }}</span>
+            </div>
+            <div class="mt-1 flex items-center justify-between text-xs text-gray-500">
+              <span>{{ r.live ? '今天 · 实时' : topCategoryText(r.byCategory) }}</span>
+              <span v-if="r.changePercent !== null && r.changePercent !== undefined">
+                {{ formatChange(r.changePercent) }}
+              </span>
+            </div>
+          </button>
+          <p v-if="reportList.length <= 1" class="px-1 text-xs text-gray-500 dark:text-gray-400">
+            历史报表在每天 00:05 生成；也可以在右侧手动生成某一天的报表。
+          </p>
+        </div>
+
+        <div v-if="reportLoading" class="py-16 text-center text-gray-500">
+          <i class="fas fa-spinner fa-spin mr-2" />加载中…
+        </div>
+        <div v-else-if="report" class="min-w-0 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h4 class="text-lg font-bold text-gray-900 dark:text-gray-100">
+                  {{ report.date }} 异常报表
+                </h4>
+                <span
+                  v-if="report.live"
+                  class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                >
+                  实时预览（未存档）
                 </span>
               </div>
+              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                共
+                <b class="text-gray-900 dark:text-gray-100">{{ formatNumber(report.total) }}</b>
+                次
+                <template v-if="report.previousTotal !== null">
+                  ，前一天 {{ formatNumber(report.previousTotal) }} 次
+                  <template v-if="report.changePercent !== null">
+                    （{{ formatChange(report.changePercent) }}）
+                  </template>
+                </template>
+                <template v-if="report.firstAt">
+                  ，首次 {{ formatDate(report.firstAt, 'HH:mm:ss') }}，最后
+                  {{ formatDate(report.lastAt, 'HH:mm:ss') }}
+                </template>
+              </p>
+              <p v-if="!report.live" class="mt-0.5 text-xs text-gray-500">
+                生成于 {{ formatDate(report.generatedAt) }}
+              </p>
+            </div>
+            <button class="btn-md uh-ghost-btn" :disabled="generating" @click="regenerate">
+              <i :class="['fas text-indigo-500', generating ? 'fa-spinner fa-spin' : 'fa-redo']" />
+              <span>{{ report.live ? '生成并存档' : '重新生成' }}</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+            <div v-for="c in categories" :key="c.key" class="uh-mini-card">
+              <span class="uh-badge" :style="badgeStyle(c.key)">{{ c.label }}</span>
+              <p class="mt-2 text-xl font-bold text-gray-900 dark:text-gray-100">
+                {{ formatNumber(report.byCategory[c.key] || 0) }}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <p class="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">按小时分布</p>
+            <div class="hour-chart">
+              <div
+                v-for="(count, hour) in report.byHour"
+                :key="hour"
+                class="hour-col"
+                :title="`${hour}:00 - ${hour}:59  ${count} 次`"
+              >
+                <div class="hour-bar" :style="{ height: hourBarHeight(count) }" />
+                <span class="hour-label">{{ hour }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-4 xl:grid-cols-2">
+            <div class="uh-panel">
+              <p class="uh-panel-title">账户 Top</p>
+              <div v-if="!report.topAccounts.length" class="uh-empty">无</div>
+              <div v-for="a in report.topAccounts" :key="a.id" class="uh-row">
+                <span class="truncate" :title="a.id">
+                  {{ a.name || shortId(a.id) }}
+                  <span v-if="a.platform" class="text-xs text-gray-400">· {{ a.platform }}</span>
+                </span>
+                <span class="font-mono font-semibold">{{ formatNumber(a.count) }}</span>
+              </div>
+            </div>
+            <div class="uh-panel">
+              <p class="uh-panel-title">API Key Top</p>
+              <div v-if="!report.topApiKeys.length" class="uh-empty">无</div>
+              <div v-for="k in report.topApiKeys" :key="k.id" class="uh-row">
+                <span class="truncate">{{ k.name || shortId(k.id) }}</span>
+                <span class="font-mono font-semibold">{{ formatNumber(k.count) }}</span>
+              </div>
+            </div>
+            <div class="uh-panel">
+              <p class="uh-panel-title">平台 / 状态码</p>
+              <div v-if="!Object.keys(report.byPlatform).length" class="uh-empty">无</div>
+              <div v-for="(count, p) in report.byPlatform" :key="`p-${p}`" class="uh-row">
+                <span>{{ p }}</span>
+                <span class="font-mono font-semibold">{{ formatNumber(count) }}</span>
+              </div>
+              <div
+                v-for="(count, s) in report.byStatus"
+                :key="`s-${s}`"
+                class="uh-row text-gray-600 dark:text-gray-400"
+              >
+                <span class="font-mono">HTTP {{ s }}</span>
+                <span class="font-mono">{{ formatNumber(count) }}</span>
+              </div>
+            </div>
+            <div class="uh-panel">
+              <p class="uh-panel-title">错误码 Top</p>
+              <div v-if="!report.topCodes.length" class="uh-empty">无</div>
+              <div v-for="c in report.topCodes" :key="c.code" class="uh-row">
+                <span class="truncate font-mono text-xs">{{ c.code }}</span>
+                <span class="font-mono font-semibold">{{ formatNumber(c.count) }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="report.samples && report.samples.length" class="uh-panel">
+            <p class="uh-panel-title">当天样本（最新 {{ report.samples.length }} 条）</p>
+            <div v-for="e in report.samples" :key="e.id" class="uh-sample">
+              <span class="whitespace-nowrap font-mono text-xs text-gray-500">
+                {{ formatDate(e.ts, 'HH:mm:ss') }}
+              </span>
+              <span class="uh-badge" :style="badgeStyle(e.category)">
+                {{ categoryLabel(e.category) }}
+              </span>
+              <span class="whitespace-nowrap text-xs text-gray-500">
+                {{ e.accountName || shortId(e.accountId) }}
+                <template v-if="e.apiKeyName"> · {{ e.apiKeyName }}</template>
+              </span>
+              <span class="min-w-0 flex-1 truncate text-gray-700 dark:text-gray-300">
+                {{ [e.status, e.code, e.message].filter(Boolean).join(' · ') }}
+              </span>
             </div>
           </div>
         </div>
       </div>
-    </template>
+    </div>
 
     <!-- 设置 -->
     <Teleport to="body">
@@ -565,9 +536,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { debounce } from 'lodash-es'
 import dayjs from 'dayjs'
-import { useRoute, useRouter } from 'vue-router'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
-import CacheHitPanel from '@/components/upstreamHealth/CacheHitPanel.vue'
 import { formatDate, formatNumber, showToast } from '@/utils/tools'
 import {
   clearUpstreamHealthEventsApi,
@@ -598,20 +567,6 @@ const DEFAULT_CATEGORIES = [
   { key: 'network', label: '网络异常' }
 ]
 const PAGE_SIZE = 50
-
-// 模块：上游异常 / 缓存命中；记在 URL 上，刷新和分享链接时保持所在模块
-const route = useRoute()
-const router = useRouter()
-const modules = [
-  { key: 'anomaly', label: '上游异常', icon: 'fas fa-heartbeat' },
-  { key: 'cache', label: '缓存命中', icon: 'fas fa-database' }
-]
-const activeModule = ref(route.query.module === 'cache' ? 'cache' : 'anomaly')
-const switchModule = (key) => {
-  if (activeModule.value === key) return
-  activeModule.value = key
-  router.replace({ query: { ...route.query, module: key === 'cache' ? 'cache' : undefined } })
-}
 
 const tabs = [
   { key: 'events', label: '异常明细', icon: 'fas fa-list' },
@@ -1176,40 +1131,5 @@ onMounted(refreshAll)
 
 .dark .uh-sample {
   border-color: rgb(55 65 81);
-}
-
-.uh-module-switch {
-  display: inline-flex;
-  gap: 4px;
-  border-radius: 12px;
-  padding: 4px;
-  background: rgba(148, 163, 184, 0.16);
-}
-
-.uh-module-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 9px;
-  padding: 6px 16px;
-  font-size: 14px;
-  font-weight: 600;
-  color: rgb(71 85 105);
-  transition: all 0.2s;
-}
-
-.uh-module-btn--active {
-  background: white;
-  color: rgb(37 99 235);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
-}
-
-.dark .uh-module-btn {
-  color: rgb(156 163 175);
-}
-
-.dark .uh-module-btn--active {
-  background: rgb(31 41 55);
-  color: rgb(147 197 253);
 }
 </style>

@@ -212,6 +212,10 @@
             <i class="fas fa-heartbeat" />
             <span>上游健康</span>
           </router-link>
+          <router-link class="admin-dropdown__link" to="/cache-hit" @click="closeDropdown">
+            <i class="fas fa-bullseye" />
+            <span>缓存命中</span>
+          </router-link>
           <router-link class="admin-dropdown__link" to="/settings/https" @click="closeDropdown">
             <i class="fas fa-lock" />
             <span>HTTPS 状态</span>
@@ -608,6 +612,7 @@ const tabRouteMap = computed(() => {
 const monitorPaths = [
   '/request-details',
   '/upstream-health',
+  '/cache-hit',
   '/settings/https',
   '/settings/storage'
 ]

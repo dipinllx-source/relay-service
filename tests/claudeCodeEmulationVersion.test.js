@@ -1,12 +1,12 @@
 /**
  * Claude Code emulation 身份一致性回归测试
  *
- * 验证目标（对齐真实 CLI v2.1.326 抓包，43.110:/root/claude-proxy/capture）：
- *   1. claudeCodeHeadersService.defaultHeaders 的 user-agent 声明版本 = 2.1.326
- *   2. claudeRelayService 导出的 CLAUDE_CODE_EMULATION_VERSION = 2.1.326，
+ * 验证目标（对齐真实 CLI v2.1.355 抓包（常量轮；2.1.326 抓包为历史基线），43.110:/root/claude-proxy/capture）：
+ *   1. claudeCodeHeadersService.defaultHeaders 的 user-agent 声明版本 = 2.1.355
+ *   2. claudeRelayService 导出的 CLAUDE_CODE_EMULATION_VERSION = 2.1.355，
  *      且与 defaultHeaders 的 UA 版本严格一致（避免 x-stainless / UA / cc_version 错位）
  *   3. _injectDynamicBillingHeader 注入的 system[0] 形如
- *      `x-anthropic-billing-header: cc_version=2.1.326.<3位hex>; cc_entrypoint=sdk-cli; cch=<5位hex>;`
+ *      `x-anthropic-billing-header: cc_version=2.1.355.<3位hex>; cc_entrypoint=sdk-cli; cch=<5位hex>;`
  *      会话首轮不带 cc_prev_req，后续轮带上一轮上游 request-id
  *   4. cc_version 指纹后缀随首条 user 文本变化、同文本下稳定
  *   5. 完整且版本 >= 基线的抓包缓存会被采用（旧实现的死锁已解除）
@@ -74,7 +74,7 @@ const claudeRelayService = require('../src/services/relay/claudeRelayService')
 const claudeCodeHeadersService = require('../src/services/claudeCodeHeadersService')
 const { buildIdentity } = require('../src/utils/claudeCodeIdentity')
 
-const EXPECTED_VERSION = '2.1.326'
+const EXPECTED_VERSION = '2.1.355'
 const BILLING_RE =
   /^x-anthropic-billing-header: cc_version=(\d+\.\d+\.\d+)\.([0-9a-f]{3}); cc_entrypoint=sdk-cli; cch=([0-9a-f]{5});$/
 
@@ -123,8 +123,8 @@ const withSession = (body, sessionId) => ({
   }
 })
 
-describe('Claude Code emulation version (v2.1.326)', () => {
-  it('defaultHeaders user-agent declares claude-cli/2.1.326', () => {
+describe('Claude Code emulation version (v2.1.355)', () => {
+  it('defaultHeaders user-agent declares claude-cli/2.1.355', () => {
     const ua = claudeCodeHeadersService.defaultHeaders['user-agent']
     expect(ua).toBe(`claude-cli/${EXPECTED_VERSION} (external, sdk-cli)`)
     expect(claudeCodeHeadersService.extractVersionFromUserAgent(ua)).toBe(EXPECTED_VERSION)
@@ -143,7 +143,7 @@ describe('Claude Code emulation version (v2.1.326)', () => {
     ).toBe(0)
   })
 
-  it('injects a 2.1.326 dynamic billing header as system[0] with a 5-hex cch field', () => {
+  it('injects a 2.1.355 dynamic billing header as system[0] with a 5-hex cch field', () => {
     const body = buildBody('hello from a regression test payload')
 
     claudeRelayService._injectDynamicBillingHeader(body)

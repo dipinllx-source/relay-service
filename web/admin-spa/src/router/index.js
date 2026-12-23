@@ -24,6 +24,7 @@ const ApiStatsView = () => import('@/views/ApiStatsView.vue')
 
 const RequestDetailsView = () => import('@/views/RequestDetailsView.vue')
 const UpstreamHealthView = () => import('@/views/UpstreamHealthView.vue')
+const CacheHitView = () => import('@/views/CacheHitView.vue')
 const NotFoundView = () => import('@/views/NotFoundView.vue')
 
 const routes = [
@@ -222,11 +223,25 @@ const routes = [
     path: '/upstream-health',
     component: MainLayout,
     meta: { requiresAuth: true },
+    // 旧链接 /upstream-health?module=cache 迁到独立菜单页
+    beforeEnter: (to) => (to.query.module === 'cache' ? { path: '/cache-hit' } : true),
     children: [
       {
         path: '',
         name: 'UpstreamHealth',
         component: UpstreamHealthView
+      }
+    ]
+  },
+  {
+    path: '/cache-hit',
+    component: MainLayout,
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: '',
+        name: 'CacheHit',
+        component: CacheHitView
       }
     ]
   },

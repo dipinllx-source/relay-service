@@ -21,7 +21,6 @@ const { isStreamWritable } = require('../../utils/streamHelper')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
 const createClaudeSseDiagnostics = require('../../utils/claudeSseDiagnostics')
 const metadataUserIdHelper = require('../../utils/metadataUserIdHelper')
-const upstreamHealthService = require('../upstreamHealthService')
 const {
   getHttpsAgentForStream,
   getHttpsAgentForNonStream,
@@ -36,6 +35,7 @@ const {
   VERSION: CLAUDE_CODE_EMULATION_VERSION,
   USER_AGENT: CLAUDE_CODE_USER_AGENT,
   DEFAULT_IDENTITY,
+  BETA_PROFILE_MODE,
   buildIdentity,
   parseEntrypoint
 } = require('../../utils/claudeCodeIdentity')
@@ -193,11 +193,14 @@ class ClaudeRelayService {
 
   // 🔧 根据模型ID和客户端传递的 anthropic-beta 获取最终的 header
   //
-  // base 集合按 entrypoint + requestClass 分档（identity.betaOrder），逐字对齐真实 CLI 2.1.326
-  // 抓包：cli main 18 个、sdk-cli main 15 个、cli auxiliary 18 个（含两个 fallback flag，
-  // 无 afk-mode / extended-cache-ttl）。可用 CLAUDE_CODE_BETA_PROFILE=base 回退到旧的 7 个。
+  // base 集合按 entrypoint + requestClass 分档（identity.betaOrder），逐字对齐真实 CLI 2.1.355
+  // 抓包：cli main 18 个、sdk-cli main 15 个、cli auxiliary/side-query 14 个（oauth 打头，含
+  // redact-thinking / claude-code-side-query / structured-outputs，无 fallback 两旗标与
+  // afk-mode / extended-cache-ttl / thinking-display-updates）。可用 CLAUDE_CODE_BETA_PROFILE=base
+  // 回退到旧的 7 个。
   //
-  // 不含 redact-thinking（避免上游抹除 thinking 内容）。diagnostics / fallbacks 字段仍不注入
+  // redact-thinking 仅出现在 auxiliary 档（与抓包一致）；main 档不含，避免上游抹除 thinking 内容。
+  // diagnostics / fallbacks 字段仍不注入
   // （见 _applyNonRealClaudeCodeDefaults：sonnet 不支持 fallbacks，注入会 400），
   // 但对应 beta 现在随完整集合一起发送，与真实 CLI 一致。
   //
@@ -1205,17 +1208,6 @@ class ClaudeRelayService {
 
       // 检查响应是否为限流错误或认证错误
       if (response.statusCode !== 200 && response.statusCode !== 201) {
-        upstreamHealthService
-          .record({
-            platform: 'claude',
-            channel: 'http',
-            apiKey: apiKeyData,
-            accountId,
-            status: response.statusCode,
-            error: response.body,
-            model: requestBody && requestBody.model
-          })
-          .catch(() => {})
         let isRateLimited = false
         let rateLimitResetTimestamp = null
         let dedicatedRateLimitMessage = null
@@ -1799,13 +1791,95 @@ class ClaudeRelayService {
   //   sdk-cli → "You are a Claude agent, built on Anthropic's Claude Agent SDK."
   // 旧实现无条件用 cli 身份句，却发 sdk-cli 的 UA/cc_entrypoint，组合在真实流量中不存在。
   // this.claudeCodeSystemPrompt 仍保留 cli 身份句，供真 CLI 识别与 OpenCode 身份替换使用。
+  // 💾 emulation 注入断点的 ttl 策略：真 CLI 抓包为 ttl:"1h"（system 另带 scope:"global"），
+  // 旧实现只写 {type:'ephemeral'}（默认 5m），稀疏会话间隔 >5min 即全量重写前缀，
+  // 表现为 cacheCreate 数十万 / cacheRead 0，命中率与成本双输。
+  // 授权前提：emulation beta 集合含 extended-cache-ttl-2025-04-11（base 回退档不含 → 不写 ttl）。
+  // 运维回退：CLAUDE_CODE_EMULATION_CACHE_TTL=5m。
+  // 📤 客户端可见的 SSE 错误事件：统一标准 Anthropic 形态
+  // （event: error + {type:'error', error:{type,message}}）。
+  // 旧实现多处写 {type:'error', error:<string>} 或 {error,status,details} 等非标准包裹，
+  // pi-ai/OpenClaw 解析不出 message → 表现为 "stream ended before message_stop" / 空白重试。
+  _writeClientErrorEvent(responseStream, errorType, message) {
+    if (!isStreamWritable(responseStream)) {
+      return
+    }
+    responseStream.write('event: error\n')
+    responseStream.write(
+      `data: ${JSON.stringify({
+        type: 'error',
+        error: { type: errorType || 'api_error', message: message || 'Claude API error' }
+      })}\n\n`
+    )
+  }
+
+  _emulationCacheControl({ globalScope = false } = {}) {
+    const cc = { type: 'ephemeral' }
+    const mode = process.env.CLAUDE_CODE_EMULATION_CACHE_TTL || '1h'
+    if (mode === '1h' && BETA_PROFILE_MODE !== 'base') {
+      cc.ttl = '1h'
+      if (globalScope) {
+        cc.scope = 'global'
+      }
+    }
+    return cc
+  }
+
+  // 🧠 5.6 家族上游不接受 thinking.disabled（400 指引：adaptive + output_config.effort=low）。
+  // OpenClaw 等客户端的辅助轮（标题/摘要）仍发 disabled → 做等价兼容转换，避免整轮 400。
+  // 真 CLI 从不发 disabled，passthrough 不受影响。
+  _compatThinkingDisabled(body) {
+    const model = typeof body?.model === 'string' ? body.model : ''
+    if (!/-5-6$/.test(model)) {
+      return
+    }
+    if (body.thinking?.type !== 'disabled') {
+      return
+    }
+    const effort = body.output_config?.effort || 'low'
+    body.thinking = { type: 'adaptive', display: 'omitted' }
+    body.output_config = { ...(body.output_config || {}), effort }
+    logger.info(
+      `🧠 thinking.disabled → adaptive(effort=${effort}) for ${model} (upstream requires adaptive)`
+    )
+  }
+
+  // 把请求内所有 cache_control 的 ttl 统一为 1h（保留 scope 等其余字段）。
+  // 仅在调用方确认 extended-cache-ttl 授权后调用；混排 1h/5m 会被上游 400 拒绝。
+  _normalizeCacheControlTtl(body) {
+    const mode = process.env.CLAUDE_CODE_EMULATION_CACHE_TTL || '1h'
+    if (mode !== '1h' || BETA_PROFILE_MODE === 'base') {
+      return
+    }
+    const upgrade = (node) => {
+      if (!node || typeof node !== 'object') {
+        return
+      }
+      if (Array.isArray(node)) {
+        node.forEach(upgrade)
+        return
+      }
+      if (node.cache_control && typeof node.cache_control === 'object') {
+        node.cache_control.ttl = '1h'
+      }
+      Object.values(node).forEach((v) => {
+        if (v && typeof v === 'object') {
+          upgrade(v)
+        }
+      })
+    }
+    upgrade(body.tools)
+    upgrade(body.system)
+    upgrade(body.messages)
+  }
+
   _buildClaudeCodeSystem(_system, identity = DEFAULT_IDENTITY) {
     return [
       { type: 'text', text: identity.systemIdentity },
       {
         type: 'text',
         text: this.claudeCodeSystemPromptExpansion,
-        cache_control: { type: 'ephemeral' }
+        cache_control: this._emulationCacheControl({ globalScope: true })
       }
     ]
   }
@@ -2188,6 +2262,7 @@ class ClaudeRelayService {
     const processedBody = safeClone(body)
     // 🕰️ Overwrite any "Today's date is …" strings with server local date (strict YYYY-MM-DD.)
     this._rewriteTodayDate(processedBody)
+    this._compatThinkingDisabled(processedBody)
 
     processedBody.messages = this._patchOrphanedToolUse(processedBody.messages)
 
@@ -2319,6 +2394,13 @@ class ClaudeRelayService {
     if (shouldEmulate) {
       this._injectClaudeCodeStyleCacheControl(processedBody)
       this._enforceCacheControlLimit(processedBody)
+      // 🕰️ ttl 全请求统一：客户端自带 5m 断点与注入的 1h 混排会触发上游硬约束
+      // （"a ttl='1h' cache_control block must not come after a ttl='5m' ..." → 400）。
+      // 获 extended-cache-ttl 授权时把全部断点统一升为 1h（与真 CLI 全 1h 形态一致）；
+      // 未授权 / 回退档由 _stripTtlFromCacheControl 统一剥离，不会出现混排。
+      if (allowExtendedTtl) {
+        this._normalizeCacheControlTtl(processedBody)
+      }
     }
 
     // Claude API只允许temperature或top_p其中之一，优先使用temperature
@@ -2570,7 +2652,7 @@ class ClaudeRelayService {
         {
           type: 'text',
           text: message.content,
-          cache_control: { type: 'ephemeral' }
+          cache_control: this._emulationCacheControl()
         }
       ]
       return 'content[0]'
@@ -2583,7 +2665,7 @@ class ClaudeRelayService {
     for (let index = message.content.length - 1; index >= 0; index -= 1) {
       const item = message.content[index]
       if (item && typeof item === 'object' && item.type === 'text' && !item.cache_control) {
-        item.cache_control = { type: 'ephemeral' }
+        item.cache_control = this._emulationCacheControl()
         return `content[${index}]`
       }
     }
@@ -2622,7 +2704,7 @@ class ClaudeRelayService {
     if (!lastTool || typeof lastTool !== 'object') {
       return null
     }
-    lastTool.cache_control = { type: 'ephemeral' }
+    lastTool.cache_control = this._emulationCacheControl()
     return `tools[${lastIndex}]`
   }
 
@@ -2674,7 +2756,7 @@ class ClaudeRelayService {
       for (let index = body.system.length - 1; index >= 0; index -= 1) {
         const item = body.system[index]
         if (item && typeof item === 'object' && item.type === 'text' && !item.cache_control) {
-          item.cache_control = { type: 'ephemeral' }
+          item.cache_control = this._emulationCacheControl()
           injected.push(`system[${index}]`)
           break
         }
@@ -3742,17 +3824,6 @@ class ClaudeRelayService {
 
         // 错误响应处理
         if (res.statusCode !== 200) {
-          upstreamHealthService
-            .record({
-              platform: 'claude',
-              channel: 'sse',
-              accountId,
-              accountName: account && account.name,
-              status: res.statusCode,
-              message: `HTTP ${res.statusCode}`,
-              model: body && body.model
-            })
-            .catch(() => {})
           if (res.statusCode === 429) {
             // 💰 先读取完整 body 以区分 "Extra usage required" 和真正的限流
             const bodyChunks429 = []
@@ -3787,19 +3858,9 @@ class ClaudeRelayService {
                   // 使用默认错误消息
                 }
                 if (toolNameStreamTransformer) {
-                  responseStream.write(
-                    `data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`
-                  )
+                  this._writeClientErrorEvent(responseStream, 'api_error', errorMessage)
                 } else {
-                  responseStream.write('event: error\n')
-                  responseStream.write(
-                    `data: ${JSON.stringify({
-                      error: 'Claude API error',
-                      status: 429,
-                      details: errorBody429,
-                      timestamp: new Date().toISOString()
-                    })}\n\n`
-                  )
+                  this._writeClientErrorEvent(responseStream, 'rate_limit_error', errorMessage)
                 }
                 responseStream.end()
               }
@@ -3932,26 +3993,11 @@ class ClaudeRelayService {
                 if (retryAfter) {
                   responseStream.setHeader('retry-after', retryAfter)
                 }
-                responseStream.write(
-                  JSON.stringify({
-                    type: 'error',
-                    error: { type: errorType, message: errorMessage }
-                  })
-                )
+                this._writeClientErrorEvent(responseStream, errorType, errorMessage)
               } else if (toolNameStreamTransformer) {
-                responseStream.write(
-                  `data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`
-                )
+                this._writeClientErrorEvent(responseStream, 'api_error', errorMessage)
               } else {
-                responseStream.write('event: error\n')
-                responseStream.write(
-                  `data: ${JSON.stringify({
-                    error: 'Claude API error',
-                    status: 429,
-                    details: errorBody429,
-                    timestamp: new Date().toISOString()
-                  })}\n\n`
-                )
+                this._writeClientErrorEvent(responseStream, 'rate_limit_error', errorMessage)
               }
               responseStream.end()
             }
@@ -4282,9 +4328,7 @@ class ClaudeRelayService {
 
               // 如果有 streamTransformer（如测试请求），使用前端期望的格式
               if (toolNameStreamTransformer) {
-                responseStream.write(
-                  `data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`
-                )
+                this._writeClientErrorEvent(responseStream, 'api_error', errorMessage)
               } else {
                 // 标准 Anthropic SSE 错误事件格式：透传上游 error.type/message，
                 // 使 OpenClaw / SDK 等客户端能正确解析并展示真实失败原因
@@ -4474,20 +4518,6 @@ class ClaudeRelayService {
                     }
                   }
 
-                  // 流内错误事件（overloaded_error / rate_limit_error 等，HTTP 状态仍是 200）
-                  if (data.type === 'error') {
-                    upstreamHealthService
-                      .record({
-                        platform: 'claude',
-                        channel: 'sse',
-                        accountId,
-                        accountName: account && account.name,
-                        error: data,
-                        model: body && body.model
-                      })
-                      .catch(() => {})
-                  }
-
                   // 检查是否有限流错误
                   if (
                     data.type === 'error' &&
@@ -4508,14 +4538,7 @@ class ClaudeRelayService {
             logger.error('❌ Error processing stream data:', error)
             // 发送错误但不破坏流，让它自然结束
             if (isStreamWritable(responseStream)) {
-              responseStream.write('event: error\n')
-              responseStream.write(
-                `data: ${JSON.stringify({
-                  error: 'Stream processing error',
-                  message: error.message,
-                  timestamp: new Date().toISOString()
-                })}\n\n`
-              )
+              this._writeClientErrorEvent(responseStream, 'api_error', 'Stream processing error: ' + error.message)
             }
           }
         })
@@ -4776,14 +4799,7 @@ class ClaudeRelayService {
 
         if (isStreamWritable(responseStream)) {
           // 发送 SSE 错误事件
-          responseStream.write('event: error\n')
-          responseStream.write(
-            `data: ${JSON.stringify({
-              error: errorMessage,
-              code: error.code,
-              timestamp: new Date().toISOString()
-            })}\n\n`
-          )
+          this._writeClientErrorEvent(responseStream, 'api_error', errorMessage)
           responseStream.end()
         }
         // 🧹 清理 bodyStore
@@ -4809,14 +4825,7 @@ class ClaudeRelayService {
         }
         if (isStreamWritable(responseStream)) {
           // 发送 SSE 错误事件
-          responseStream.write('event: error\n')
-          responseStream.write(
-            `data: ${JSON.stringify({
-              error: 'Request timeout',
-              code: 'TIMEOUT',
-              timestamp: new Date().toISOString()
-            })}\n\n`
-          )
+          this._writeClientErrorEvent(responseStream, 'api_error', 'Request timeout')
           responseStream.end()
         }
         // 🧹 清理 bodyStore

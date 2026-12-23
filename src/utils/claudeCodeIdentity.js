@@ -11,7 +11,7 @@
 //   cli auxiliary（x-claude-code-request-class: auxiliary）→ beta 18 个，
 //             在 effort 之后插入 server-side-fallback + fallback-credit，
 //             去掉 afk-mode 与 extended-cache-ttl（其 cache_control 也确实不带 ttl）
-const VERSION = '2.1.326'
+const VERSION = '2.1.355'
 const ENTRYPOINT = 'sdk-cli'
 const USER_AGENT = `claude-cli/${VERSION} (external, ${ENTRYPOINT})`
 const DEFAULT_HEADERS = Object.freeze({
@@ -68,26 +68,24 @@ const SDK_CLI_MAIN_BETAS = Object.freeze([
   'cache-diagnosis-2026-04-07'
 ])
 
-// auxiliary（summary-extraction 等辅助轮）：effort 之后插入两个 fallback flag，
-// 去掉 afk-mode 与 extended-cache-ttl。抓包中该轮的 cache_control 也确实不带 ttl。
+// auxiliary / side-query（summary-extraction、会话标题等辅助轮）：2.1.355 抓包为 14 个
+// （oauth 打头，含 redact-thinking / claude-code-side-query / structured-outputs，
+// 不含 claude-code / advanced-tool-use / afk / extended-cache-ttl / thinking-display-updates /
+// dangerous-tool-use / thinking-binding-controls / fallback 两旗标）；该轮 system 3 块全无 cache_control。
 const CLI_AUXILIARY_BETAS = Object.freeze([
-  'claude-code-20250219',
   'oauth-2025-04-20',
   'interleaved-thinking-2025-05-14',
+  'redact-thinking-2026-02-12',
   'context-management-2025-06-27',
   'prompt-caching-scope-2026-01-05',
   'per-turn-control-2026-07-01',
   'mid-conversation-tool-changes-2026-07-01',
   'tool-provenance-2026-10-26',
   'thinking-token-count-2026-05-13',
-  'advanced-tool-use-2025-11-20',
   'mid-conversation-system-clear-at-2026-08-21',
+  'claude-code-side-query-2026-09-29',
   'effort-2025-11-24',
-  'server-side-fallback-2026-06-01',
-  'fallback-credit-2026-06-01',
-  'dangerous-tool-use-2026-09-03',
-  'thinking-binding-controls-2026-08-01',
-  'thinking-display-updates-2026-08-18',
+  'structured-outputs-2025-12-15',
   'cache-diagnosis-2026-04-07'
 ])
 

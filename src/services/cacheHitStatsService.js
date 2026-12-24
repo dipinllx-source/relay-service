@@ -376,12 +376,21 @@ async function listRecords({
   const max =
     maxHitRate !== undefined && maxHitRate !== null && maxHitRate !== '' ? Number(maxHitRate) : null
   const items = []
+  const platformFacet = new Set()
+  const modelFacet = new Set()
   for (const line of raw) {
     let entry
     try {
       entry = JSON.parse(line)
     } catch {
       continue
+    }
+    if (entry.platform) {
+      platformFacet.add(entry.platform)
+    }
+    // 模型 facet 跟随平台筛选：避免 claude 下拉里混入 gemini 模型
+    if (entry.model && (!platform || entry.platform === platform)) {
+      modelFacet.add(entry.model)
     }
     if (platform && entry.platform !== platform) {
       continue
@@ -415,7 +424,15 @@ async function listRecords({
   }
   const o = Math.max(0, parseInt(offset, 10) || 0)
   const l = Math.min(500, Math.max(1, parseInt(limit, 10) || 50))
-  return { total: items.length, stored: raw.length, items: items.slice(o, o + l) }
+  return {
+    total: items.length,
+    stored: raw.length,
+    items: items.slice(o, o + l),
+    facets: {
+      platforms: [...platformFacet].sort(),
+      models: [...modelFacet].sort()
+    }
+  }
 }
 
 async function clearRecords() {

@@ -949,6 +949,16 @@ const loadRecords = async () => {
       if (r.platform) knownPlatforms.value.add(r.platform)
       if (r.model) knownModels.value.add(r.model)
     })
+    // 筛选选项以服务端 facets 为准：模型跟随平台筛选、覆盖整个明细存储窗口，
+    // 修复 claude 下拉混入 gemini 模型 / 近期未出现的模型选不到 两类异常。
+    if (res.data.facets) {
+      if (Array.isArray(res.data.facets.platforms)) {
+        knownPlatforms.value = new Set(res.data.facets.platforms)
+      }
+      if (Array.isArray(res.data.facets.models)) {
+        knownModels.value = new Set(res.data.facets.models)
+      }
+    }
   } finally {
     recordsLoading.value = false
   }

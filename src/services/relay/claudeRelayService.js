@@ -21,6 +21,7 @@ const { isStreamWritable } = require('../../utils/streamHelper')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
 const createClaudeSseDiagnostics = require('../../utils/claudeSseDiagnostics')
 const metadataUserIdHelper = require('../../utils/metadataUserIdHelper')
+const upstreamHealthService = require('../upstreamHealthService')
 const {
   getHttpsAgentForStream,
   getHttpsAgentForNonStream,
@@ -193,14 +194,11 @@ class ClaudeRelayService {
 
   // 🔧 根据模型ID和客户端传递的 anthropic-beta 获取最终的 header
   //
-  // base 集合按 entrypoint + requestClass 分档（identity.betaOrder），逐字对齐真实 CLI 2.1.355
-  // 抓包：cli main 18 个、sdk-cli main 15 个、cli auxiliary/side-query 14 个（oauth 打头，含
-  // redact-thinking / claude-code-side-query / structured-outputs，无 fallback 两旗标与
-  // afk-mode / extended-cache-ttl / thinking-display-updates）。可用 CLAUDE_CODE_BETA_PROFILE=base
-  // 回退到旧的 7 个。
+  // base 集合按 entrypoint + requestClass 分档（identity.betaOrder），逐字对齐真实 CLI 2.1.326
+  // 抓包：cli main 18 个、sdk-cli main 15 个、cli auxiliary 18 个（含两个 fallback flag，
+  // 无 afk-mode / extended-cache-ttl）。可用 CLAUDE_CODE_BETA_PROFILE=base 回退到旧的 7 个。
   //
-  // redact-thinking 仅出现在 auxiliary 档（与抓包一致）；main 档不含，避免上游抹除 thinking 内容。
-  // diagnostics / fallbacks 字段仍不注入
+  // 不含 redact-thinking（避免上游抹除 thinking 内容）。diagnostics / fallbacks 字段仍不注入
   // （见 _applyNonRealClaudeCodeDefaults：sonnet 不支持 fallbacks，注入会 400），
   // 但对应 beta 现在随完整集合一起发送，与真实 CLI 一致。
   //
@@ -1208,6 +1206,17 @@ class ClaudeRelayService {
 
       // 检查响应是否为限流错误或认证错误
       if (response.statusCode !== 200 && response.statusCode !== 201) {
+        upstreamHealthService
+          .record({
+            platform: 'claude',
+            channel: 'http',
+            apiKey: apiKeyData,
+            accountId,
+            status: response.statusCode,
+            error: response.body,
+            model: requestBody && requestBody.model
+          })
+          .catch(() => {})
         let isRateLimited = false
         let rateLimitResetTimestamp = null
         let dedicatedRateLimitMessage = null
@@ -1791,15 +1800,9 @@ class ClaudeRelayService {
   //   sdk-cli → "You are a Claude agent, built on Anthropic's Claude Agent SDK."
   // 旧实现无条件用 cli 身份句，却发 sdk-cli 的 UA/cc_entrypoint，组合在真实流量中不存在。
   // this.claudeCodeSystemPrompt 仍保留 cli 身份句，供真 CLI 识别与 OpenCode 身份替换使用。
-  // 💾 emulation 注入断点的 ttl 策略：真 CLI 抓包为 ttl:"1h"（system 另带 scope:"global"），
-  // 旧实现只写 {type:'ephemeral'}（默认 5m），稀疏会话间隔 >5min 即全量重写前缀，
-  // 表现为 cacheCreate 数十万 / cacheRead 0，命中率与成本双输。
-  // 授权前提：emulation beta 集合含 extended-cache-ttl-2025-04-11（base 回退档不含 → 不写 ttl）。
-  // 运维回退：CLAUDE_CODE_EMULATION_CACHE_TTL=5m。
   // 📤 客户端可见的 SSE 错误事件：统一标准 Anthropic 形态
-  // （event: error + {type:'error', error:{type,message}}）。
-  // 旧实现多处写 {type:'error', error:<string>} 或 {error,status,details} 等非标准包裹，
-  // pi-ai/OpenClaw 解析不出 message → 表现为 "stream ended before message_stop" / 空白重试。
+  // （event: error + {type:'error', error:{type,message}}），避免非标准包裹导致
+  // OpenClaw/pi-ai 解析不出 message 而表现为裸关流/空白重试。
   _writeClientErrorEvent(responseStream, errorType, message) {
     if (!isStreamWritable(responseStream)) {
       return
@@ -1813,6 +1816,9 @@ class ClaudeRelayService {
     )
   }
 
+  // 💾 emulation 注入断点的 ttl 策略：真 CLI 交互抓包为 ttl:"1h"（system 另带 scope:"global"）。
+  // 授权前提：emulation beta 集合含 extended-cache-ttl-2025-04-11（base 回退档不含 → 不写 ttl）。
+  // 运维回退：CLAUDE_CODE_EMULATION_CACHE_TTL=5m。
   _emulationCacheControl({ globalScope = false } = {}) {
     const cc = { type: 'ephemeral' }
     const mode = process.env.CLAUDE_CODE_EMULATION_CACHE_TTL || '1h'
@@ -1823,25 +1829,6 @@ class ClaudeRelayService {
       }
     }
     return cc
-  }
-
-  // 🧠 5.6 家族上游不接受 thinking.disabled（400 指引：adaptive + output_config.effort=low）。
-  // OpenClaw 等客户端的辅助轮（标题/摘要）仍发 disabled → 做等价兼容转换，避免整轮 400。
-  // 真 CLI 从不发 disabled，passthrough 不受影响。
-  _compatThinkingDisabled(body) {
-    const model = typeof body?.model === 'string' ? body.model : ''
-    if (!/-5-6$/.test(model)) {
-      return
-    }
-    if (body.thinking?.type !== 'disabled') {
-      return
-    }
-    const effort = body.output_config?.effort || 'low'
-    body.thinking = { type: 'adaptive', display: 'omitted' }
-    body.output_config = { ...(body.output_config || {}), effort }
-    logger.info(
-      `🧠 thinking.disabled → adaptive(effort=${effort}) for ${model} (upstream requires adaptive)`
-    )
   }
 
   // 把请求内所有 cache_control 的 ttl 统一为 1h（保留 scope 等其余字段）。
@@ -1873,6 +1860,68 @@ class ClaudeRelayService {
     upgrade(body.messages)
   }
 
+  // 🧠 5.6 家族上游不接受 thinking.disabled（400 指引：adaptive + output_config.effort=low）。
+  // OpenClaw 等客户端的辅助轮仍发 disabled → 等价兼容转换；真 CLI 从不发 disabled，passthrough 不受影响。
+  _compatThinkingDisabled(body) {
+    const model = typeof body?.model === 'string' ? body.model : ''
+    if (!/-5-6$/.test(model)) {
+      return
+    }
+    if (body.thinking?.type !== 'disabled') {
+      return
+    }
+    const effort = body.output_config?.effort || 'low'
+    body.thinking = { type: 'adaptive', display: 'omitted' }
+    body.output_config = { ...(body.output_config || {}), effort }
+    logger.info(
+      `🧠 thinking.disabled → adaptive(effort=${effort}) for ${model} (upstream requires adaptive)`
+    )
+  }
+
+  // 📉 前缀变更可观测：system/首条用户文本哈希相对同会话上一轮变化 = 缓存必然全量重写，
+  // 打标记便于把命中率下降归因到客户端 system 中途变更（如 effort 切换注入）。
+  _markPrefixChange(body, identity) {
+    try {
+      const sessionId =
+        body?.metadata?.user_id && typeof body.metadata.user_id === 'string'
+          ? (JSON.parse(body.metadata.user_id).session_id || '')
+          : ''
+      if (!sessionId) {
+        return
+      }
+      const sysText = Array.isArray(body.system)
+        ? body.system.map((x) => (x && x.text) || '').join('\n')
+        : String(body.system || '')
+      const firstUser = (body.messages || []).find((m) => m && m.role === 'user')
+      const fuText = firstUser
+        ? typeof firstUser.content === 'string'
+          ? firstUser.content
+          : JSON.stringify(firstUser.content || '')
+        : ''
+      const hash = require('crypto')
+        .createHash('sha256')
+        .update(sysText + '\n' + fuText)
+        .digest('hex')
+        .slice(0, 16)
+      if (!this._prefixHashMap) {
+        this._prefixHashMap = new Map()
+      }
+      const prev = this._prefixHashMap.get(sessionId)
+      this._prefixHashMap.set(sessionId, hash)
+      if (this._prefixHashMap.size > 10000) {
+        const firstKey = this._prefixHashMap.keys().next().value
+        this._prefixHashMap.delete(firstKey)
+      }
+      if (prev && prev !== hash) {
+        logger.info(
+          `📉 cache-bust: prefix changed for session ${sessionId} (${prev} -> ${hash}); expect full cache rewrite`
+        )
+      }
+    } catch (e) {
+      // 可观测标记失败不影响主链路
+    }
+  }
+
   _buildClaudeCodeSystem(_system, identity = DEFAULT_IDENTITY) {
     return [
       { type: 'text', text: identity.systemIdentity },
@@ -1899,6 +1948,7 @@ class ClaudeRelayService {
     const isIdentityOnly = (t) => identitySentences.has(t)
 
     let originalText = ''
+    let lastClientCacheControl = null
     const system = body.system
 
     if (typeof system === 'string') {
@@ -1917,6 +1967,10 @@ class ClaudeRelayService {
           if (t && !isIdentityOnly(t) && !t.startsWith('x-anthropic-billing-header')) {
             parts.push(t)
           }
+          // 保留客户端自带断点：搬运丢 cc 会让客户原有缓存语义失效（覆盖率缺陷）
+          if (entry.cache_control && typeof entry.cache_control === 'object') {
+            lastClientCacheControl = entry.cache_control
+          }
         }
       }
       originalText = parts.join('\n\n')
@@ -1927,9 +1981,13 @@ class ClaudeRelayService {
       return body
     }
 
+    const instrBlock = { type: 'text', text: '[System Instructions]\n' + originalText }
+    if (lastClientCacheControl) {
+      instrBlock.cache_control = { ...lastClientCacheControl }
+    }
     const instrMsg = {
       role: 'user',
-      content: [{ type: 'text', text: '[System Instructions]\n' + originalText }]
+      content: [instrBlock]
     }
     const ackMsg = {
       role: 'assistant',
@@ -2394,13 +2452,11 @@ class ClaudeRelayService {
     if (shouldEmulate) {
       this._injectClaudeCodeStyleCacheControl(processedBody)
       this._enforceCacheControlLimit(processedBody)
-      // 🕰️ ttl 全请求统一：客户端自带 5m 断点与注入的 1h 混排会触发上游硬约束
-      // （"a ttl='1h' cache_control block must not come after a ttl='5m' ..." → 400）。
-      // 获 extended-cache-ttl 授权时把全部断点统一升为 1h（与真 CLI 全 1h 形态一致）；
-      // 未授权 / 回退档由 _stripTtlFromCacheControl 统一剥离，不会出现混排。
+      // 🕰️ ttl 全请求统一：客户端自带 5m 断点与注入 1h 混排会触发上游硬约束 400。
       if (allowExtendedTtl) {
         this._normalizeCacheControlTtl(processedBody)
       }
+      this._markPrefixChange(processedBody, identity)
     }
 
     // Claude API只允许temperature或top_p其中之一，优先使用temperature
@@ -2670,6 +2726,16 @@ class ClaudeRelayService {
       }
     }
 
+    // OpenClaw 等客户端的 user 轮可能只含 tool_result（无 text）：
+    // 回退到最后一个 tool_result 块打点，保证历史仍有尾锚。
+    for (let index = message.content.length - 1; index >= 0; index -= 1) {
+      const item = message.content[index]
+      if (item && typeof item === 'object' && item.type === 'tool_result' && !item.cache_control) {
+        item.cache_control = this._emulationCacheControl()
+        return `content[${index}]`
+      }
+    }
+
     return null
   }
 
@@ -2722,7 +2788,11 @@ class ClaudeRelayService {
     // 1. 先注入 tools 缓存断点（独立路径，与 system/messages 解耦）
     //    tools 一般是长期不变的大块（OpenClaw 等 runtime 常带 30~60KB schema），
     //    单独打一个断点即可让 system+tools 整段进入缓存前缀。
-    const toolsPath = this._injectToolsCacheControl(body)
+    // tools 断点与 system 断点冗余（tools 位于 system 之前，system 断点已覆盖 tools 前缀）；
+    // 交互抓包中真 CLI 也不给 tools 打 cc。仅当 system 无锚点时注入 tools 断点，省出断点配额。
+    const toolsPath = this._hasSystemCacheControl(body)
+      ? null
+      : this._injectToolsCacheControl(body)
     if (toolsPath) {
       injected.push(toolsPath)
     }
@@ -2740,15 +2810,9 @@ class ClaudeRelayService {
       return
     }
 
-    // 4. system 和 messages 都已有 cache_control → 保持旧契约，不再覆盖
-    if (hasSystemAnchor && hasMessagesAnchor) {
-      if (injected.length > 0) {
-        logger.info(`🎯 Auto-injected cache_control at: ${injected.join(', ')}`)
-      } else {
-        logger.debug('🎯 Skipping auto cache_control injection: request already has cache_control')
-      }
-      return
-    }
+    // 4. system 和 messages 都已有 cache_control → 不覆盖客户端断点，
+    //    但仍补 mid-history / 尾锚（客户端断点常在 messages 头部，历史增量仍缺锚点）。
+    //    超额由 _enforceCacheControlLimit 尾锚优先牺牲兜底。
 
     // 5. system 有 cache_control 但 messages 缺锚点（典型 qwenpaw 场景）→ 补 messages
     //    或完全没有 cache_control → 正常注入 system + messages
@@ -2763,19 +2827,36 @@ class ClaudeRelayService {
       }
     }
 
-    if (Array.isArray(body.messages) && body.messages.length >= 2) {
-      const index = body.messages.length - 2
-      const contentPath = this._tryAddCacheControlToLastTextContent(body.messages[index])
-      if (contentPath) {
-        injected.push(`messages[${index}].${contentPath}`)
+    // mid-history 稳定锚点（对齐交互抓包 messages[1] system 轮的 tool_addition）：
+    // 会话中 system 轮位置恒定，可以把缓存 churn 限制在其后的尾部增量。
+    const midIndex = (body.messages || []).findIndex((m) => m && m.role === 'system')
+    if (midIndex >= 0 && Array.isArray(body.messages[midIndex].content)) {
+      const midContent = body.messages[midIndex].content
+      if (Array.isArray(midContent)) {
+        for (let j = midContent.length - 1; j >= 0; j -= 1) {
+          const part = midContent[j]
+          if (part && part.type === 'tool_addition' && !part.cache_control) {
+            part.cache_control = this._emulationCacheControl()
+            injected.push(`messages[${midIndex}].content[${j}]`)
+            break
+          }
+        }
       }
     }
 
+    // 尾锚回退：messages[-2] 可能是带 thinking 的 assistant（跳过以保护签名），
+    // 逐轮向前找最后一个可打点的 user/assistant 轮，保证历史必有断点。
     if (Array.isArray(body.messages) && body.messages.length >= 1) {
-      const index = body.messages.length - 1
-      const contentPath = this._tryAddCacheControlToLastTextContent(body.messages[index])
-      if (contentPath) {
-        injected.push(`messages[${index}].${contentPath}`)
+      for (let index = body.messages.length - 1; index >= 0; index -= 1) {
+        const m = body.messages[index]
+        if (!m || (m.role !== 'user' && m.role !== 'assistant')) {
+          continue
+        }
+        const contentPath = this._tryAddCacheControlToLastTextContent(m)
+        if (contentPath) {
+          injected.push(`messages[${index}].${contentPath}`)
+          break
+        }
       }
     }
 
@@ -2881,13 +2962,14 @@ class ClaudeRelayService {
         return false
       }
 
-      for (let messageIndex = 0; messageIndex < body.messages.length; messageIndex += 1) {
+      // 从尾部向前删：优先牺牲增量尾锚，保留 system / mid-history / 客户端原有稳定锚点
+      for (let messageIndex = body.messages.length - 1; messageIndex >= 0; messageIndex -= 1) {
         const message = body.messages[messageIndex]
         if (!message || !Array.isArray(message.content)) {
           continue
         }
 
-        for (let contentIndex = 0; contentIndex < message.content.length; contentIndex += 1) {
+        for (let contentIndex = message.content.length - 1; contentIndex >= 0; contentIndex -= 1) {
           const contentItem = message.content[contentIndex]
           if (contentItem && contentItem.cache_control) {
             // 只删除 cache_control 属性，保留内容
@@ -3824,6 +3906,17 @@ class ClaudeRelayService {
 
         // 错误响应处理
         if (res.statusCode !== 200) {
+          upstreamHealthService
+            .record({
+              platform: 'claude',
+              channel: 'sse',
+              accountId,
+              accountName: account && account.name,
+              status: res.statusCode,
+              message: `HTTP ${res.statusCode}`,
+              model: body && body.model
+            })
+            .catch(() => {})
           if (res.statusCode === 429) {
             // 💰 先读取完整 body 以区分 "Extra usage required" 和真正的限流
             const bodyChunks429 = []
@@ -4516,6 +4609,20 @@ class ClaudeRelayService {
                       // 重置当前数据，准备接收下一个
                       currentUsageData = {}
                     }
+                  }
+
+                  // 流内错误事件（overloaded_error / rate_limit_error 等，HTTP 状态仍是 200）
+                  if (data.type === 'error') {
+                    upstreamHealthService
+                      .record({
+                        platform: 'claude',
+                        channel: 'sse',
+                        accountId,
+                        accountName: account && account.name,
+                        error: data,
+                        model: body && body.model
+                      })
+                      .catch(() => {})
                   }
 
                   // 检查是否有限流错误

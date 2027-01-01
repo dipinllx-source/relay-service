@@ -180,6 +180,24 @@ case "$OS_FAMILY $OS_ID" in
   *) die "不支持的发行版: $OS_FAMILY (ID=$OS_ID)" ;;
 esac
 
+install_node_tarball() {
+  local arch
+  case "$(uname -m)" in
+    x86_64) arch=x64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) die "不支持的 CPU 架构: $(uname -m)" ;;
+  esac
+  local base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
+  local file
+  file=$(curl -fsSL "$base/" | grep -o "node-v[0-9.]*-linux-${arch}.tar.xz" | head -1)
+  [[ -n $file ]] || die "无法获取 Node.js tarball 列表: $base"
+  log "下载 $base/$file"
+  curl -fsSL "$base/$file" -o /tmp/node.tar.xz
+  tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
+  rm -f /tmp/node.tar.xz
+  command -v node >/dev/null || die "Node tarball 安装失败"
+}
+
 pkg_install() {
   if [[ $PKG == apt ]]; then DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
   else $PKG install -y "$@"; fi
@@ -202,8 +220,15 @@ if (( NEED_NODE )); then
     curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash -
     apt-get install -y nodejs
   else
-    curl -fsSL https://rpm.nodesource.com/setup_${NODE_MAJOR}.x | bash -
-    $PKG install -y nodejs
+    # NodeSource 的 RPM 脚本不认 Anolis / Alibaba Cloud Linux（ID_LIKE=anolis），
+    # 会报 "This script is intended for RPM-based systems"。
+    # RPM 系先试发行版自带 nodejs，版本不够再回退 nodejs.org 官方 tarball（全发行版通用）。
+    $PKG install -y nodejs 2>/dev/null || true
+    CUR=$(node -v 2>/dev/null | sed 's/v\([0-9]*\).*/\1/')
+    if [[ -z $CUR ]] || (( CUR < 18 )); then
+      log "发行版 nodejs 不可用或版本过低，改用 nodejs.org 官方 tarball"
+      install_node_tarball
+    fi
   fi
   ok "Node $(node -v)"
 fi

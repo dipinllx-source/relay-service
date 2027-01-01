@@ -172,10 +172,12 @@ fi
 . /etc/os-release 2>/dev/null || die "无法识别操作系统"
 OS_ID="${ID:-}"; OS_FAMILY="${ID_LIKE:-$OS_ID}"
 log "检测到系统: $OS_ID"
-case "$OS_FAMILY" in
+# 同时匹配 ID_LIKE 与 ID：Alibaba Cloud Linux 4（OpenAnolis 版）ID_LIKE 仅为 anolis，
+# 旧逻辑只查 ID_LIKE 且支持列表无 anolis/alinux，会误报"不支持的发行版: anolis"。
+case "$OS_FAMILY $OS_ID" in
   *debian*|*ubuntu*) PKG="apt" ;;
-  *rhel*|*centos*|*fedora*) PKG=$(command -v dnf >/dev/null && echo dnf || echo yum) ;;
-  *) die "不支持的发行版: $OS_FAMILY" ;;
+  *rhel*|*centos*|*fedora*|*anolis*|*alinux*|*openanolis*) PKG=$(command -v dnf >/dev/null && echo dnf || echo yum) ;;
+  *) die "不支持的发行版: $OS_FAMILY (ID=$OS_ID)" ;;
 esac
 
 pkg_install() {

@@ -7,7 +7,7 @@
 [![Redis](https://img.shields.io/badge/Redis-6+-red.svg)](https://redis.io/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
 
-**🔐 自行搭建 Claude API 中转服务，支持多账户管理**
+** 自行搭建 Claude API 中转服务，支持多账户管理**
 
 [English](README_EN.md)
 
@@ -18,13 +18,13 @@
 
 ---
 
-## ⚡ 一键安装（推荐）
+## 一键安装
 
 仓库根目录提供 `install.sh`，适用于 **Ubuntu / Debian / CentOS / RHEL / Rocky / AlmaLinux / Anolis / Alibaba Cloud Linux 3/4（含 OpenAnolis 版）**。脚本会自动安装 Node.js 20、Redis、克隆仓库、构建前端 SPA、生成 `.env`、写入 systemd 单元并启动服务。
 
 macOS 用户可使用 `install-macos.sh`。脚本会自动安装/检查 Homebrew、Node.js 20、Redis、Claude Code CLI，克隆仓库、构建前端 SPA、生成 `.env`，并写入当前用户的 LaunchAgent（随登录自动启动）。
 
-### 一行拉起
+### 安装命令
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dipinllx-source/relay-service/main/install.sh | sudo bash
@@ -101,11 +101,11 @@ systemctl restart relay-service
 
 前端构建失败是最常见问题（lint / prettier）。脚本会把 `npm run install:web && npm run build:web` 的完整输出记在 `/tmp/relay-install-build.XXXXXX.log`，失败时自动打印最后 60 行到 stderr 并给出修复命令。
 
-如需手动控制流程，见下方"📦 手动部署"。
+如需手动控制流程，见下方" 手动部署"。
 
 ---
 
-## 🛒 购买服务器（没有机器先看这里）
+## 服务器选购建议
 
 - **配置**: 2 核 4G + 40G SSD + 3–5M 带宽足够多人共用；单人最低 1 核 1G 可跑。无需 GPU。
 - **系统**: Ubuntu 22.04/24.04、Debian 12、CentOS / RHEL / Rocky / AlmaLinux 8+、Alibaba Cloud Linux 3/4（含 OpenAnolis 版）均可一键安装；macOS 本机部署见上方 macOS 一键安装。Node.js 20 与 Redis 由安装脚本自动装好，无需预装。
@@ -115,69 +115,69 @@ systemctl restart relay-service
 
 ---
 
-## ⚠️ 重要提醒
+## 重要提醒
 
 **使用本项目前请仔细阅读：**
 
-🚨 **服务条款风险**: 使用本项目可能违反Anthropic的服务条款。请在使用前仔细阅读Anthropic的用户协议，使用本项目的一切风险由用户自行承担。
+ **服务条款风险**: 使用本项目可能违反Anthropic的服务条款。请在使用前仔细阅读Anthropic的用户协议，使用本项目的一切风险由用户自行承担。
 
-📖 **免责声明**: 本项目仅供技术学习和研究使用，作者不对因使用本项目导致的账户封禁、服务中断或其他损失承担任何责任。
+ **免责声明**: 本项目仅供技术学习和研究使用，作者不对因使用本项目导致的账户封禁、服务中断或其他损失承担任何责任。
 
-## 🤔 这个项目适合你吗？
+## 适用场景
 
-- 🌍 **地区限制**: 所在地区无法直接访问Claude Code服务？
-- 🔒 **隐私担忧**: 担心第三方镜像服务会记录或泄露你的对话内容？
-- 👥 **成本分摊**: 想和朋友一起分摊Claude Code Max订阅费用？
-- ⚡ **稳定性**: 第三方镜像站经常故障不稳定，影响效率 ？
+- **地区限制**: 所在地区无法直接访问Claude Code服务？
+- **隐私担忧**: 担心第三方镜像服务会记录或泄露你的对话内容？
+- **成本分摊**: 想和朋友一起分摊Claude Code Max订阅费用？
+- **稳定性**: 第三方镜像站经常故障不稳定，影响效率 ？
 
 如果有以上困惑，那这个项目可能适合你。
 
 ### 适合的场景
 
-✅ **找朋友拼车**: 三五好友一起分摊Claude Code Max订阅  
-✅ **隐私敏感**: 不想让第三方镜像看到你的对话内容  
-✅ **技术折腾**: 有基本的技术基础，愿意自己搭建和维护  
-✅ **稳定需求**: 需要长期稳定的Claude访问，不想受制于镜像站  
-✅ **地区受限**: 无法直接访问Claude官方服务
+ **找朋友拼车**: 三五好友一起分摊Claude Code Max订阅
+ **隐私敏感**: 不想让第三方镜像看到你的对话内容
+ **技术折腾**: 有基本的技术基础，愿意自己搭建和维护
+ **稳定需求**: 需要长期稳定的Claude访问，不想受制于镜像站
+ **地区受限**: 无法直接访问Claude官方服务
 
 ---
 
-## 💭 为什么要自己搭？
+## 自建的理由
 
 ### 现有镜像站可能的问题
 
-- 🕵️ **隐私风险**: 你的对话内容都被人家看得一清二楚，商业机密什么的就别想了
-- 🐌 **性能不稳**: 用的人多了就慢，高峰期经常卡死
-- 💰 **价格不透明**: 不知道实际成本
+- **隐私风险**: 你的对话内容都被人家看得一清二楚，商业机密什么的就别想了
+- **性能不稳**: 用的人多了就慢，高峰期经常卡死
+- **价格不透明**: 不知道实际成本
 
 ### 自建的好处
 
-- 🔐 **数据安全**: 所有接口请求都只经过你自己的服务器，直连Anthropic API
-- ⚡ **性能可控**: 就你们几个人用，Max 200刀套餐基本上可以爽用Opus
-- 💰 **成本透明**: 用了多少token一目了然，按官方价格换算了具体费用
-- 📊 **监控完整**: 使用情况、成本分析、性能监控全都有
+- **数据安全**: 所有接口请求都只经过你自己的服务器，直连Anthropic API
+- **性能可控**: 就你们几个人用，Max 200刀套餐基本上可以爽用Opus
+- **成本透明**: 用了多少token一目了然，按官方价格换算了具体费用
+- **监控完整**: 使用情况、成本分析、性能监控全都有
 
 ---
 
-## 🚀 核心功能
+## 核心功能
 
 ### 基础功能
 
-- ✅ **多账户管理**: 可以添加多个Claude账户自动轮换
-- ✅ **自定义API Key**: 给每个人分配独立的Key
-- ✅ **使用统计**: 详细记录每个人用了多少token
+- **多账户管理**: 可以添加多个Claude账户自动轮换
+- **自定义API Key**: 给每个人分配独立的Key
+- **使用统计**: 详细记录每个人用了多少token
 
 ### 高级功能
 
-- 🔄 **智能切换**: 账户出问题自动换下一个
-- 🚀 **性能优化**: 连接池、缓存，减少延迟
-- 📊 **监控面板**: Web界面查看所有数据
-- 🛡️ **安全控制**: 访问限制、速率控制、客户端限制
-- 🌐 **代理支持**: 支持HTTP/SOCKS5代理
+- **智能切换**: 账户出问题自动换下一个
+- **性能优化**: 连接池、缓存，减少延迟
+- **监控面板**: Web界面查看所有数据
+- **安全控制**: 访问限制、速率控制、客户端限制
+- **代理支持**: 支持HTTP/SOCKS5代理
 
 ---
 
-## 🖼️ 界面预览
+## 界面预览
 
 > 以下截图中的账号、用量与费用均为演示数据。
 
@@ -201,7 +201,7 @@ Claude、Gemini、OpenAI 等账户集中管理，会话窗口一目了然。
 
 ---
 
-## 📦 手动部署
+## 手动部署
 
 ### 第一步：环境准备
 
@@ -320,7 +320,7 @@ npm run service:logs           # 查看日志
 
 ---
 
-## 🔀 Claude Code 使用 GPT 模型（Anthropic → OpenAI 适配）
+## Claude Code 使用 GPT 模型（Anthropic → OpenAI 适配）
 
 让 Claude Code（只会说 Anthropic Messages API）经中转由 GPT（OpenAI Chat Completions 兼容端点）承载推理。
 
@@ -354,7 +354,7 @@ export ANTHROPIC_API_KEY=cr_你的key
 
 ---
 
-## 🐳 Docker 部署
+## Docker 部署
 
 ### Docker compose
 
@@ -371,11 +371,11 @@ docker-compose up -d
 
 docker-compose.yml 已包含：
 
-- ✅ 自动初始化管理员账号
-- ✅ 数据持久化（logs和data目录自动挂载）
-- ✅ Redis数据库
-- ✅ 健康检查
-- ✅ 自动重启
+- 自动初始化管理员账号
+- 数据持久化（logs和data目录自动挂载）
+- Redis数据库
+- 健康检查
+- 自动重启
 
 ### 环境变量说明
 
@@ -414,7 +414,7 @@ docker-compose.yml 已包含：
 
 ---
 
-## 🎮 开始使用
+## 开始使用
 
 ### 1. 打开管理界面
 
@@ -428,7 +428,7 @@ docker-compose.yml 已包含：
 
 ### 2. 添加Claude账户
 
-> ⚠️ **测试验证声明**：目前**只有推荐链路经过测试验证**——平台选择 **Claude Code**，添加方式选择 **手动输入 Access Token**（服务器安装 Claude Code → 登录 → 从 `.credentials.json` 读取凭据 → CLI 自动刷新）。OAuth 授权、Setup Token 等其他添加方式**未经过完整测试验证**，请谨慎使用。管理后台表单中已用「推荐」徽标标出该链路。
+> **测试验证声明**：目前**只有推荐链路经过测试验证**——平台选择 **Claude Code**，添加方式选择 **手动输入 Access Token**（服务器安装 Claude Code → 登录 → 从 `.credentials.json` 读取凭据 → CLI 自动刷新）。OAuth 授权、Setup Token 等其他添加方式**未经过完整测试验证**，请谨慎使用。管理后台表单中已用「推荐」徽标标出该链路。
 
 **推荐链路（已测试验证）**：参考 Gemini Antigravity 的 agy CLI 接入方式，在**部署本服务的服务器**上完成安装、登录，再读取凭据；多账号使用独立 HOME 目录隔离凭据，互不干扰：
 
@@ -500,10 +500,10 @@ HOME=/opt/claude-accounts/claude-xxxxxxxx claude -p "hello world"
 2. 点击「创建新Key」
 3. 给Key起个名字，比如「张三的Key」
 4. 设置使用限制（可选）：
-   - **速率限制**: 限制每个时间窗口的请求次数和Token使用量
-   - **并发限制**: 限制同时处理的请求数
-   - **模型限制**: 限制可访问的模型列表
-   - **客户端限制**: 限制只允许特定客户端使用（如ClaudeCode、Gemini-CLI等）
+ - **速率限制**: 限制每个时间窗口的请求次数和Token使用量
+ - **并发限制**: 限制同时处理的请求数
+ - **模型限制**: 限制可访问的模型列表
+ - **客户端限制**: 限制只允许特定客户端使用（如ClaudeCode、Gemini-CLI等）
 5. 保存，记下生成的Key
 
 ### 4. 开始使用 Claude Code 和 Gemini CLI
@@ -551,7 +551,7 @@ claude
 
 如果该文件不存在，请手动创建。Windows 用户路径为 `C:\Users\你的用户名\.claude\config.json`。
 
-> 💡 **IntelliJ IDEA 用户推荐**：[Claude Code Plus](https://github.com/touwaeriol/claude-code-plus) - 将 Claude Code 直接集成到 IDE，支持代码理解、文件读写、命令执行。插件市场搜索 `Claude Code Plus` 即可安装。
+> **IntelliJ IDEA 用户推荐**：[Claude Code Plus](https://github.com/touwaeriol/claude-code-plus) - 将 Claude Code 直接集成到 IDE，支持代码理解、文件读写、命令执行。插件市场搜索 `Claude Code Plus` 即可安装。
 
 **Gemini CLI 设置环境变量：**
 
@@ -564,7 +564,7 @@ GOOGLE_GENAI_USE_GCA="true"
 GEMINI_MODEL="gemini-2.5-pro" # 如果你有gemini3权限可以填： gemini-3-pro-preview
 ```
 
-> **认证**：只能选 `Login with Google` 进行认证，如果跳 Google请删除 `~/.gemini/settings.json` 后再尝试启动`gemini`。  
+> **认证**：只能选 `Login with Google` 进行认证，如果跳 Google请删除 `~/.gemini/settings.json` 后再尝试启动`gemini`。
 > **注意**：gemini-cli 控制台会提示 `Failed to fetch user info: 401 Unauthorized`，但使用不受任何影响。
 
 **方式二：通过 Gemini API 方式访问**
@@ -577,7 +577,7 @@ GEMINI_MODEL="gemini-2.5-pro" # 如果你有gemini3权限可以填： gemini-3-p
 
 > **认证**：只能选 `Use Gemini API Key` 进行认证，如果提示 `Enter Gemini API Key` 请直接留空按回车。如果一打开就跳 Google请删除 `~/.gemini/settings.json` 后再尝试启动`gemini`。
 
-> 💡 **进阶用法**：想在 Claude Code 中直接使用 Gemini 3 模型？请参考 [Claude Code 调用 Gemini 3 模型指南](docs/claude-code-gemini3-guide/README.md)
+> **进阶用法**：想在 Claude Code 中直接使用 Gemini 3 模型？请参考 [Claude Code 调用 Gemini 3 模型指南](docs/claude-code-gemini3-guide/README.md)
 
 **使用 Claude Code：**
 
@@ -618,7 +618,7 @@ supports_websockets = true
 }
 ```
 
-> ⚠️ 在通过 Nginx 反向代理 CRS 服务并使用 Codex CLI 时，需要在 http 块中添加 underscores_in_headers on;。因为 Nginx 默认会移除带下划线的请求头（如 session_id），一旦该头被丢弃，多账号环境下的粘性会话功能将失效。
+> 在通过 Nginx 反向代理 CRS 服务并使用 Codex CLI 时，需要在 http 块中添加 underscores_in_headers on;。因为 Nginx 默认会移除带下划线的请求头（如 session_id），一旦该头被丢弃，多账号环境下的粘性会话功能将失效。
 
 **Droid CLI 配置：**
 
@@ -663,7 +663,7 @@ Droid CLI 读取 `~/.factory/config.json`。可以在该文件中添加自定义
 }
 ```
 
-> 💡 将示例中的 `http://127.0.0.1:3000` 替换为你的服务域名或公网地址，并写入后台生成的 API 密钥（cr\_ 开头）。
+> 将示例中的 `http://127.0.0.1:3000` 替换为你的服务域名或公网地址，并写入后台生成的 API 密钥（cr\_ 开头）。
 
 ### 5. 第三方工具API接入
 
@@ -725,10 +725,10 @@ gpt-5                      # Codex使用固定模型ID
 
 **Cherry Studio 地址格式重要说明：**
 
-- ✅ **推荐格式**：`http://你的服务器:3000/claude`（不加结尾 `/`，让 Cherry Studio 自动加上 v1）
-- ✅ **等效格式**：`http://你的服务器:3000/claude/v1/`（手动指定 v1 并加结尾 `/`）
-- 💡 **说明**：这两种格式在 Cherry Studio 中是完全等效的
-- ❌ **错误格式**：`http://你的服务器:3000/claude/`（单独的 `/` 结尾会被 Cherry Studio 忽略 v1 版本）
+- **推荐格式**：`http://你的服务器:3000/claude`（不加结尾 `/`，让 Cherry Studio 自动加上 v1）
+- **等效格式**：`http://你的服务器:3000/claude/v1/`（手动指定 v1 并加结尾 `/`）
+- **说明**：这两种格式在 Cherry Studio 中是完全等效的
+- **错误格式**：`http://你的服务器:3000/claude/`（单独的 `/` 结尾会被 Cherry Studio 忽略 v1 版本）
 
 #### 其他第三方工具接入
 
@@ -752,7 +752,7 @@ gpt-5                      # Codex使用固定模型ID
 
 ---
 
-## 🔧 日常维护
+## 日常维护
 
 ### 服务管理
 
@@ -870,7 +870,7 @@ npm run service:status
 
 ---
 
-## 🔒 客户端限制功能
+## 客户端限制功能
 
 ### 功能说明
 
@@ -879,17 +879,17 @@ npm run service:status
 ### 使用方法
 
 1. **在创建或编辑API Key时启用客户端限制**：
-   - 勾选"启用客户端限制"
-   - 选择允许的客户端（支持多选）
+ - 勾选"启用客户端限制"
+ - 选择允许的客户端（支持多选）
 
 2. **预定义客户端**：
-   - **ClaudeCode**: 官方Claude CLI（匹配 `claude-cli/x.x.x (external, cli)` 格式）
-   - **Gemini-CLI**: Gemini命令行工具（匹配 `GeminiCLI/vx.x.x (platform; arch)` 格式）
+ - **ClaudeCode**: 官方Claude CLI（匹配 `claude-cli/x.x.x (external, cli)` 格式）
+ - **Gemini-CLI**: Gemini命令行工具（匹配 `GeminiCLI/vx.x.x (platform; arch)` 格式）
 
 3. **调试和诊断**：
-   - 系统会在日志中记录所有请求的User-Agent
-   - 客户端验证失败时会返回403错误并记录详细信息
-   - 通过日志可以查看实际的User-Agent格式，方便配置自定义客户端
+ - 系统会在日志中记录所有请求的User-Agent
+ - 客户端验证失败时会返回403错误并记录详细信息
+ - 通过日志可以查看实际的User-Agent格式，方便配置自定义客户端
 
 ### 日志示例
 
@@ -934,13 +934,13 @@ redis-cli ping
 
 ---
 
-## 🛠️ 进阶
+## 进阶
 
 ### 应用层 HTTPS（私有 CA，适合内部/固定 IP 部署）
 
 若部署环境**没有公网域名**（例如仅通过固定 IP 对内部团队暴露），可直接由应用层开启 HTTPS。启用后服务会自动生成一套**私有 CA + server 证书**，管理员在后台下载根 CA 分发给各客户端导入系统信任库。
 
-> 📖 **完整文档**：[应用层 HTTPS（私有 CA）使用指南](docs/https-private-ca-guide/README.md) — 含工作原理、系统级/SDK 级信任分发、Docker 端口映射、环境变量速查、常见错误排查。
+> **完整文档**：[应用层 HTTPS（私有 CA）使用指南](docs/https-private-ca-guide/README.md) — 含工作原理、系统级/SDK 级信任分发、Docker 端口映射、环境变量速查、常见错误排查。
 
 **最小启用步骤：**
 
@@ -952,18 +952,18 @@ redis-cli ping
 2. 重启服务（首次启动自动生成 CA + server 证书，日志会打印生成耗时与文件路径）
 3. 登录管理后台 → 系统设置 → **HTTPS 状态** → 下载 `ca.crt`
 4. 将 `ca.crt` 分发到各客户端：
-   - **macOS**：双击导入钥匙串 → 始终信任
-   - **Windows**：`certmgr.msc` → 受信任的根证书颁发机构 → 导入
-   - **Linux**：`sudo cp ca.crt /usr/local/share/ca-certificates/relay-ca.crt && sudo update-ca-certificates`
+ - **macOS**：双击导入钥匙串 → 始终信任
+ - **Windows**：`certmgr.msc` → 受信任的根证书颁发机构 → 导入
+ - **Linux**：`sudo cp ca.crt /usr/local/share/ca-certificates/relay-ca.crt && sudo update-ca-certificates`
 5. 对 Node/Python 等 SDK（默认不读系统信任 store），额外设置环境变量：
-   - **Node**：`NODE_EXTRA_CA_CERTS=/path/to/ca.crt`
-   - **Python requests/httpx**：`REQUESTS_CA_BUNDLE=/path/to/ca.crt`
+ - **Node**：`NODE_EXTRA_CA_CERTS=/path/to/ca.crt`
+ - **Python requests/httpx**：`REQUESTS_CA_BUNDLE=/path/to/ca.crt`
 6. 客户端改用 `https://<IP>:3443`（或通过 `443:3443` 映射的宿主端口）访问
 
 **SAN 变更**（新增客户端 IP）：改 `HTTPS_SAN` → 删 `data/certs/server.*` → 重启（CA 保持不变，客户端无需重新导入）。
 **回滚**：`HTTPS_ENABLED=false` + 重启，服务恢复 HTTP 监听。
 
-> ⚠️ **注意事项**：
+> **注意事项**：
 >
 > - 若前面已经挂了反向代理（Nginx/Caddy）做 TLS 终结，**不要**同时启用应用层 HTTPS——这通常属于误配。参考下文"反向代理部署指南"。
 > - **`ca.key` 永远不会通过任何后台接口对外返回**；仅 `ca.crt`（公钥）可下载。请妥善保管 `data/certs/ca.key`——泄露等同于整条私有信任链失陷。
@@ -985,7 +985,7 @@ SQLITE_STATS_FLUSH_INTERVAL=30
 
 **切换步骤**：`npm run data:migrate:dry` → `npm run data:migrate` → 改 `.env` → 重启。详细流程见 [元数据存储运维指南](docs/metadata-storage-guide/README.md)。
 
-> ⚠️ SQLite 后端**仅支持单实例部署**；多进程同时写入会导致文件锁冲突。Docker 部署时 `data/` 必须挂 volume。
+> SQLite 后端**仅支持单实例部署**；多进程同时写入会导致文件锁冲突。Docker 部署时 `data/` 必须挂 volume。
 
 ---
 
@@ -1074,10 +1074,10 @@ module.exports = {
 
 **Caddy 特点**
 
-- 🔒 自动 HTTPS，零配置证书管理
-- 🛡️ 安全默认配置，启用现代 TLS 套件
-- ⚡ HTTP/2 和流式传输支持
-- 🔧 配置文件简洁，易于维护
+- 自动 HTTPS，零配置证书管理
+- 安全默认配置，启用现代 TLS 套件
+- HTTP/2 和流式传输支持
+- 配置文件简洁，易于维护
 
 ---
 
@@ -1089,16 +1089,16 @@ Nginx Proxy Manager 通过图形化界面管理反向代理和 HTTPS 证书，�
 
 Details 配置如下：
 
-| 项目                  | 设置                         |
+| 项目 | 设置 |
 | --------------------- | ---------------------------- |
-| Domain Names          | relay.example.com            |
-| Scheme                | http                         |
+| Domain Names | relay.example.com |
+| Scheme | http |
 | Forward Hostname / IP | 192.168.0.1 (docker 机器 IP) |
-| Forward Port          | 3000                         |
-| Block Common Exploits | ☑️                           |
-| Websockets Support    | ❌ **关闭**                  |
-| Cache Assets          | ❌ **关闭**                  |
-| Access List           | Publicly Accessible          |
+| Forward Port | 3000 |
+| Block Common Exploits | |
+| Websockets Support | **关闭** |
+| Cache Assets | **关闭** |
+| Access List | Publicly Accessible |
 
 > 注意：
 >
@@ -1112,10 +1112,10 @@ Details 配置如下：
 **3. SSL 设置**
 
 - **SSL Certificate**: Request a new SSL Certificate (Let's Encrypt) 或已有证书
-- ☑️ **Force SSL**
-- ☑️ **HTTP/2 Support**
-- ☑️ **HSTS Enabled**
-- ☑️ **HSTS Subdomains**
+- **Force SSL**
+- **HTTP/2 Support**
+- **HSTS Enabled**
+- **HSTS Subdomains**
 
 **4. Advanced 配置**
 
@@ -1168,10 +1168,10 @@ proxy_request_buffering off;
 
 **NPM 特点**
 
-- 🔒 自动申请和续期证书
-- 🔧 图形化界面，方便管理多服务
-- ⚡ 原生支持 HTTP/2 / HTTPS
-- 🚀 适合 Docker 容器部署
+- 自动申请和续期证书
+- 图形化界面，方便管理多服务
+- 原生支持 HTTP/2 / HTTPS
+- 适合 Docker 容器部署
 
 ---
 
@@ -1179,7 +1179,7 @@ proxy_request_buffering off;
 
 ---
 
-## 💡 使用建议
+## 使用建议
 
 ### 账户管理
 
@@ -1196,7 +1196,7 @@ proxy_request_buffering off;
 
 ---
 
-## 🆘 遇到问题怎么办？
+## 故障排查
 
 ### 自助排查
 
@@ -1213,7 +1213,7 @@ proxy_request_buffering off;
 
 ---
 
-## 📄 许可证
+## 许可证
 
 本项目采用 [MIT 许可证](LICENSE)。
 
@@ -1226,6 +1226,6 @@ proxy_request_buffering off;
 
 <div align="center">
 
-**🤝 有问题欢迎提 Issue，有改进建议欢迎 PR**
+** 有问题欢迎提 Issue，有改进建议欢迎 PR**
 
 </div>

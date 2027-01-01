@@ -7,7 +7,7 @@
 [![Redis](https://img.shields.io/badge/Redis-6+-red.svg)](https://redis.io/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
 
-**🔐 Self-hosted Claude API relay service with multi-account management**
+** Self-hosted Claude API relay service with multi-account management**
 
 [中文文档](README.md)
 
@@ -18,130 +18,9 @@
 
 ---
 
-## ⚠️ Important Notice
+## One-Click Install
 
-**Please read carefully before using this project:**
-
-🚨 **Terms of Service Risk**: Using this project may violate Anthropic's terms of service. Please carefully read Anthropic's user agreement before use. All risks from using this project are borne by the user.
-
-📖 **Disclaimer**: This project is for technical learning and research purposes only. The author is not responsible for any account bans, service interruptions, or other losses caused by using this project.
-
-## 🤔 Is This Project Right for You?
-
-- 🌍 **Regional Restrictions**: Can't directly access Claude Code service in your region?
-- 🔒 **Privacy Concerns**: Worried about third-party mirror services logging or leaking your conversation content?
-- 👥 **Cost Sharing**: Want to share Claude Code Max subscription costs with friends?
-- ⚡ **Stability Issues**: Third-party mirror sites often fail and are unstable, affecting efficiency?
-
-If you have any of these concerns, this project might be suitable for you.
-
-### Suitable Scenarios
-
-✅ **Cost Sharing with Friends**: 3-5 friends sharing Claude Code Max subscription, enjoying Opus freely  
-✅ **Privacy Sensitive**: Don't want third-party mirrors to see your conversation content  
-✅ **Technical Tinkering**: Have basic technical skills, willing to build and maintain yourself  
-✅ **Stability Needs**: Need long-term stable Claude access, don't want to be restricted by mirror sites  
-✅ **Regional Restrictions**: Cannot directly access Claude official service
-
-### Unsuitable Scenarios
-
-❌ **Complete Beginner**: Don't understand technology at all, don't even know how to buy a server  
-❌ **Occasional Use**: Use it only a few times a month, not worth the hassle  
-❌ **Registration Issues**: Cannot register Claude account yourself  
-❌ **Payment Issues**: No payment method to subscribe to Claude Code
-
-**If you're just an ordinary user with low privacy requirements, just want to casually play around and quickly experience Claude, then choosing a mirror site you're familiar with would be more suitable.**
-
----
-
-## 💭 Why Build Your Own?
-
-### Potential Issues with Existing Mirror Sites
-
-- 🕵️ **Privacy Risk**: Your conversation content is completely visible to others, forget about business secrets
-- 🐌 **Performance Instability**: Slow when many people use it, often crashes during peak hours
-- 💰 **Price Opacity**: Don't know the actual costs
-
-### Benefits of Self-hosting
-
-- 🔐 **Data Security**: All API requests only go through your own server, direct connection to Anthropic API
-- ⚡ **Controllable Performance**: Only a few of you using it, Max $200 package basically allows you to enjoy Opus freely
-- 💰 **Cost Transparency**: Clear view of how many tokens used, specific costs calculated at official prices
-- 📊 **Complete Monitoring**: Usage statistics, cost analysis, performance monitoring all available
-
----
-
-## 🚀 Core Features
-
-> 📸 **[Click to view interface preview](docs/preview.md)** - See detailed screenshots of the Web management interface
-
-### Basic Features
-
-- ✅ **Multi-account Management**: Add multiple Claude accounts for automatic rotation
-- ✅ **Custom API Keys**: Assign independent keys to each person
-- ✅ **Usage Statistics**: Detailed records of how many tokens each person used
-
-### Advanced Features
-
-- 🔄 **Smart Switching**: Automatically switch to next account when one has issues
-- 🚀 **Performance Optimization**: Connection pooling, caching to reduce latency
-- 📊 **Monitoring Dashboard**: Web interface to view all data
-- 🛡️ **Security Control**: Access restrictions, rate limiting
-- 🌐 **Proxy Support**: Support for HTTP/SOCKS5 proxies
-
----
-
-## 🖼️ Interface Preview
-
-> All account names, usage and cost figures below are demo data.
-
-### Real-time Observability · Dashboard
-
-Token usage and cost captured live from streaming responses; the dashboard refreshes by the second.
-
-![Dashboard](web/admin-spa/public/screenshots/dashboard.jpg)
-
-### Fine-grained Metering · API Keys
-
-Issue a dedicated key per person; cost, usage and last-used time are all itemised.
-
-![API Keys](web/admin-spa/public/screenshots/api-keys.jpg)
-
-### Smart Scheduling · Accounts
-
-Claude, Gemini, OpenAI and more managed in one place, with session windows at a glance.
-
-![Accounts](web/admin-spa/public/screenshots/accounts.jpg)
-
----
-
-## 📋 Deployment Requirements
-
-### Hardware Requirements (Minimum Configuration)
-
-- **CPU**: 1 core is sufficient
-- **Memory**: 512MB (1GB recommended)
-- **Storage**: 30GB available space
-- **Network**: Access to Anthropic API (recommend US region servers)
-- **Recommendation**: 2 cores 4GB is basically enough, choose network with good return routes to your country (to improve speed, recommend not using proxy or setting server IP for direct connection)
-
-### Software Requirements
-
-- **Node.js** 18 or higher
-- **Redis** 6 or higher
-- **Operating System**: Linux recommended
-
-### Cost Estimation
-
-- **Server**: Light cloud server, $5-10 per month
-- **Claude Subscription**: Depends on how you share costs
-- **Others**: Domain name (optional)
-
----
-
-## ⚡ One-Click Install (Recommended)
-
-An `install.sh` script is provided at the repo root for **Ubuntu / Debian / CentOS / RHEL / Rocky / AlmaLinux / Alibaba Cloud Linux**. It installs Node.js 20 + Redis, clones the repo, builds the frontend SPA, generates `.env`, writes the systemd unit, and starts the service.
+An `install.sh` script is provided at the repo root for **Ubuntu / Debian / CentOS / RHEL / Rocky / AlmaLinux / Anolis / Alibaba Cloud Linux 3/4 (including the OpenAnolis edition)**. It installs Node.js 20 + Redis, clones the repo, builds the frontend SPA, generates `.env`, writes the systemd unit, and starts the service.
 
 ### One-liner
 
@@ -195,11 +74,118 @@ Re-running is safe:
 
 Frontend build failures (lint/prettier) are the most common case. The script captures the full `npm run install:web && npm run build:web` output to `/tmp/relay-install-build.XXXXXX.log` and, on failure, dumps the last 60 lines to stderr along with the exact fix command.
 
-For full manual control, see "📦 Manual Deployment" below.
+For full manual control, see " Manual Deployment" below.
 
 ---
 
-## 📦 Manual Deployment
+## Server Purchase Guide
+
+- **Specs**: 2 vCPU / 4 GB RAM / 40 GB SSD / 3-5 Mbps bandwidth is enough for shared use; a single user can run on 1 vCPU / 1 GB. No GPU required.
+- **OS**: Ubuntu 22.04/24.04, Debian 12, CentOS / RHEL / Rocky / AlmaLinux 8+, Anolis, Alibaba Cloud Linux 3/4 (including the OpenAnolis edition). For macOS local deployment see the macOS one-click install above. Node.js 20 and Redis are installed by the script; nothing to pre-install.
+- **Network**: the server must reach the Anthropic API directly; prefer US or other overseas regions. Note that some providers' overseas egress is blocked by Cloudflare (tested: Alibaba Cloud and Tencent Cloud overseas hosts cannot reach the Claude API directly), so verify egress before purchasing.
+- **Cost**: an entry-level lightweight cloud server costs about **CNY 100-150 per month** (2 vCPU / 4 GB tier; promotional pricing can be lower, check live quotes). A domain is optional (about CNY 10-60 per year); the Claude subscription is shared separately.
+- **After purchase**: log in over root SSH and run the one-click command above.
+
+---
+
+## Important Notice
+
+**Please read carefully before using this project:**
+
+ **Terms of Service Risk**: Using this project may violate Anthropic's terms of service. Please carefully read Anthropic's user agreement before use. All risks from using this project are borne by the user.
+
+ **Disclaimer**: This project is for technical learning and research purposes only. The author is not responsible for any account bans, service interruptions, or other losses caused by using this project.
+
+## Who Is This For
+
+- **Regional Restrictions**: Can't directly access Claude Code service in your region?
+- **Privacy Concerns**: Worried about third-party mirror services logging or leaking your conversation content?
+- **Cost Sharing**: Want to share Claude Code Max subscription costs with friends?
+- **Stability Issues**: Third-party mirror sites often fail and are unstable, affecting efficiency?
+
+If you have any of these concerns, this project might be suitable for you.
+
+### Suitable Scenarios
+
+ **Cost Sharing with Friends**: 3-5 friends sharing Claude Code Max subscription, enjoying Opus freely
+ **Privacy Sensitive**: Don't want third-party mirrors to see your conversation content
+ **Technical Tinkering**: Have basic technical skills, willing to build and maintain yourself
+ **Stability Needs**: Need long-term stable Claude access, don't want to be restricted by mirror sites
+ **Regional Restrictions**: Cannot directly access Claude official service
+
+### Unsuitable Scenarios
+
+ **Complete Beginner**: Don't understand technology at all, don't even know how to buy a server
+ **Occasional Use**: Use it only a few times a month, not worth the hassle
+ **Registration Issues**: Cannot register Claude account yourself
+ **Payment Issues**: No payment method to subscribe to Claude Code
+
+**If you're just an ordinary user with low privacy requirements, just want to casually play around and quickly experience Claude, then choosing a mirror site you're familiar with would be more suitable.**
+
+---
+
+## Why Self-Host
+
+### Potential Issues with Existing Mirror Sites
+
+- **Privacy Risk**: Your conversation content is completely visible to others, forget about business secrets
+- **Performance Instability**: Slow when many people use it, often crashes during peak hours
+- **Price Opacity**: Don't know the actual costs
+
+### Benefits of Self-hosting
+
+- **Data Security**: All API requests only go through your own server, direct connection to Anthropic API
+- **Controllable Performance**: Only a few of you using it, Max $200 package basically allows you to enjoy Opus freely
+- **Cost Transparency**: Clear view of how many tokens used, specific costs calculated at official prices
+- **Complete Monitoring**: Usage statistics, cost analysis, performance monitoring all available
+
+---
+
+## Core Features
+
+> **[Click to view interface preview](docs/preview.md)** - See detailed screenshots of the Web management interface
+
+### Basic Features
+
+- **Multi-account Management**: Add multiple Claude accounts for automatic rotation
+- **Custom API Keys**: Assign independent keys to each person
+- **Usage Statistics**: Detailed records of how many tokens each person used
+
+### Advanced Features
+
+- **Smart Switching**: Automatically switch to next account when one has issues
+- **Performance Optimization**: Connection pooling, caching to reduce latency
+- **Monitoring Dashboard**: Web interface to view all data
+- **Security Control**: Access restrictions, rate limiting
+- **Proxy Support**: Support for HTTP/SOCKS5 proxies
+
+---
+
+## Interface Preview
+
+> All account names, usage and cost figures below are demo data.
+
+### Real-time Observability · Dashboard
+
+Token usage and cost captured live from streaming responses; the dashboard refreshes by the second.
+
+![Dashboard](web/admin-spa/public/screenshots/dashboard.jpg)
+
+### Fine-grained Metering · API Keys
+
+Issue a dedicated key per person; cost, usage and last-used time are all itemised.
+
+![API Keys](web/admin-spa/public/screenshots/api-keys.jpg)
+
+### Smart Scheduling · Accounts
+
+Claude, Gemini, OpenAI and more managed in one place, with session windows at a glance.
+
+![Accounts](web/admin-spa/public/screenshots/accounts.jpg)
+
+---
+
+## Manual Deployment
 
 ### Step 1: Environment Setup
 
@@ -304,7 +290,84 @@ npm run service:logs           # View logs
 
 ---
 
-## 🎮 Getting Started
+## Using GPT Models with Claude Code (Anthropic to OpenAI Adaptation)
+
+Lets Claude Code (which only speaks the Anthropic Messages API) run its inference on GPT through the relay (OpenAI Chat Completions compatible endpoint).
+
+**How it works**: the route `POST /claude/openai/v1/messages` accepts Anthropic requests, converts them to OpenAI Chat Completions, forwards to the `openai-compatible` account's `{baseUrl}/v1/chat/completions`, and converts responses/streams back to Anthropic format. The native `/v1/messages -> Claude` path is unaffected.
+
+**1. Create an openai-compatible account** (no admin form yet; use a script/REPL):
+
+```js
+await require('./src/services/account/openaiCompatibleAccountService').createAccount({
+  name: 'gpt',
+  baseUrl: 'https://api.openai.com', // any OpenAI-compatible endpoint
+  apiKey: 'sk-...',
+  defaultModel: 'gpt-4o-mini',
+  // optional: claude model name -> target GPT model (prefix wildcards supported)
+  modelMapping: { 'claude-3-5-haiku-*': 'gpt-4o-mini', 'claude-sonnet-*': 'gpt-4o' }
+})
+```
+
+**2. Grant the API Key the `openai` permission** (edit the key's permissions in the admin UI).
+
+**3. Point Claude Code at the prefix**:
+
+```bash
+export ANTHROPIC_BASE_URL=http://<host>:<port>/claude/openai
+export ANTHROPIC_API_KEY=cr_your_key
+```
+
+**Target model resolution order**: request header `x-target-model` (or body `target_model`) override, then account `modelMapping` (exact/prefix), then factory defaults (haiku -> gpt-4o-mini, sonnet/opus -> gpt-4o), then the account's `defaultModel`. Client-side `claude-*` names are never passed upstream.
+
+> Note: Anthropic-specific features such as `thinking`, `cache_control` and 1M context have no Chat Completions equivalent and are safely ignored; cost is computed by `pricingService` against the actual GPT model.
+
+---
+
+## Docker Deployment
+
+### Docker compose
+
+`docker-compose.yml` is provided at the repository root; clone and start:
+
+```bash
+git clone https://github.com/Wei-Shaw/claude-relay-service.git
+cd claude-relay-service
+cp .env.example .env   # edit required items such as JWT_SECRET / ENCRYPTION_KEY
+docker-compose up -d
+```
+
+### What the compose file includes
+
+- Automatic admin account initialization
+- Data persistence (logs and data directories mounted automatically)
+- Redis database
+- Health checks
+- Automatic restart
+
+### Environment variables
+
+Required:
+
+- `JWT_SECRET`: JWT secret, at least 32 characters
+- `ENCRYPTION_KEY`: encryption key, exactly 32 characters
+
+Optional:
+
+- `ADMIN_USERNAME`: admin username (auto-generated if unset)
+- `ADMIN_PASSWORD`: admin password (auto-generated if unset)
+- `LOG_LEVEL`: log level (default: info)
+- See `.env.example` for the full list
+
+### Retrieving admin credentials
+
+1. Container logs: `docker logs claude-relay-service`
+2. Mounted file: `cat ./data/init.json`
+3. Preset via environment variables in `.env`: `ADMIN_USERNAME=...` / `ADMIN_PASSWORD=...`
+
+---
+
+## Getting Started
 
 ### 1. Open Management Interface
 
@@ -314,7 +377,7 @@ Default admin account: Look in data/init.json
 
 ### 2. Add Claude Account
 
-> ⚠️ **Testing notice**: Only the **recommended path has been tested and verified** — platform **Claude Code** + add method **Manual Access Token input** (install Claude Code on the server → login → read credentials from `.credentials.json` → automatic CLI refresh). Other methods (OAuth authorization, Setup Token, etc.) have **not been fully tested**. The recommended path is marked with a "Recommended" badge in the admin UI.
+> **Testing notice**: Only the **recommended path has been tested and verified** — platform **Claude Code** + add method **Manual Access Token input** (install Claude Code on the server → login → read credentials from `.credentials.json` → automatic CLI refresh). Other methods (OAuth authorization, Setup Token, etc.) have **not been fully tested**. The recommended path is marked with a "Recommended" badge in the admin UI.
 
 **Recommended path (tested & verified)** — modeled after the Gemini Antigravity agy CLI onboarding. Run these steps on the **server hosting this relay service**; each account uses an isolated HOME directory so credentials never interfere:
 
@@ -451,7 +514,7 @@ gemini
 
 ---
 
-## 🔧 Daily Maintenance
+## Daily Maintenance
 
 ### Service Management
 
@@ -531,7 +594,29 @@ redis-cli ping
 
 ---
 
-## 🛠️ Advanced Usage
+## Client Restriction
+
+### Overview
+
+Client restriction lets you control which clients may use each API Key, identified by User-Agent, improving API security.
+
+### Usage
+
+1. When creating or editing an API Key, enable client restriction and select the allowed clients (multi-select).
+2. Predefined clients:
+   - **ClaudeCode**: official Claude CLI (matches `claude-cli/x.x.x (external, cli)`)
+   - **Gemini-CLI**: Gemini command line tool (matches `GeminiCLI/vx.x.x (platform; arch)`)
+3. Debugging: every request's User-Agent is logged; failed checks return 403 with details, so you can inspect the actual User-Agent format and configure custom clients.
+
+### Troubleshooting
+
+- Redis unreachable: `redis-cli ping` should return `PONG`.
+- OAuth authorization fails: check proxy settings, ensure claude.ai is reachable, clear browser cache and retry.
+- API requests fail: verify the API Key, check log files for errors, confirm the Claude account status is normal.
+
+---
+
+## Advanced Usage
 
 ### Application-Layer HTTPS (Private CA, for internal/fixed-IP deployments)
 
@@ -547,18 +632,18 @@ If your deployment has **no public domain** (e.g. exposed only over a fixed publ
 2. Restart the service (the first boot auto-generates CA + server cert; logs show generation time and file paths)
 3. Log into the admin panel → System Settings → **HTTPS Status** → download `ca.crt`
 4. Distribute `ca.crt` to each client:
-   - **macOS**: double-click to import to Keychain → Always Trust
-   - **Windows**: `certmgr.msc` → Trusted Root Certification Authorities → Import
-   - **Linux**: `sudo cp ca.crt /usr/local/share/ca-certificates/relay-ca.crt && sudo update-ca-certificates`
+ - **macOS**: double-click to import to Keychain → Always Trust
+ - **Windows**: `certmgr.msc` → Trusted Root Certification Authorities → Import
+ - **Linux**: `sudo cp ca.crt /usr/local/share/ca-certificates/relay-ca.crt && sudo update-ca-certificates`
 5. SDKs that don't consult the system trust store need explicit env vars:
-   - **Node**: `NODE_EXTRA_CA_CERTS=/path/to/ca.crt`
-   - **Python requests/httpx**: `REQUESTS_CA_BUNDLE=/path/to/ca.crt`
+ - **Node**: `NODE_EXTRA_CA_CERTS=/path/to/ca.crt`
+ - **Python requests/httpx**: `REQUESTS_CA_BUNDLE=/path/to/ca.crt`
 6. Switch client base URL to `https://<IP>:3443` (or whatever host port is mapped to 3443)
 
 **SAN changes** (adding a new client IP): update `HTTPS_SAN` → delete `data/certs/server.*` → restart. The CA is preserved, so clients that already trust it need no re-import.
 **Rollback**: `HTTPS_ENABLED=false` + restart; the service reverts to HTTP.
 
-> ⚠️ **Important notes:**
+> **Important notes:**
 >
 > - If you already have a reverse proxy (Nginx/Caddy) doing TLS termination, **do not** enable application-layer HTTPS at the same time — that typically indicates a misconfiguration. See the "Reverse Proxy Deployment Guide" below.
 > - **`ca.key` is never exposed through any admin endpoint**; only `ca.crt` (the public certificate) can be downloaded. Guard `data/certs/ca.key` carefully — a leak compromises the entire private trust chain.
@@ -651,10 +736,10 @@ module.exports = {
 
 **Caddy Features**
 
-- 🔒 Automatic HTTPS with zero-configuration certificate management
-- 🛡️ Secure default configuration with modern TLS suites
-- ⚡ HTTP/2 and streaming support
-- 🔧 Concise configuration files, easy to maintain
+- Automatic HTTPS with zero-configuration certificate management
+- Secure default configuration with modern TLS suites
+- HTTP/2 and streaming support
+- Concise configuration files, easy to maintain
 
 ---
 
@@ -666,16 +751,16 @@ Nginx Proxy Manager manages reverse proxies and HTTPS certificates through a gra
 
 Configure the Details as follows:
 
-| Item                  | Setting                      |
+| Item | Setting |
 | --------------------- | ---------------------------- |
-| Domain Names          | relay.example.com            |
-| Scheme                | http                         |
+| Domain Names | relay.example.com |
+| Scheme | http |
 | Forward Hostname / IP | 192.168.0.1 (docker host IP) |
-| Forward Port          | 3000                         |
-| Block Common Exploits | ☑️                           |
-| Websockets Support    | ❌ **Disable**               |
-| Cache Assets          | ❌ **Disable**               |
-| Access List           | Publicly Accessible          |
+| Forward Port | 3000 |
+| Block Common Exploits | |
+| Websockets Support | **Disable** |
+| Cache Assets | **Disable** |
+| Access List | Publicly Accessible |
 
 > Note:
 >
@@ -689,10 +774,10 @@ No content needed, keep it empty.
 **3. SSL Settings**
 
 - **SSL Certificate**: Request a new SSL Certificate (Let's Encrypt) or existing certificate
-- ☑️ **Force SSL**
-- ☑️ **HTTP/2 Support**
-- ☑️ **HSTS Enabled**
-- ☑️ **HSTS Subdomains**
+- **Force SSL**
+- **HTTP/2 Support**
+- **HSTS Enabled**
+- **HSTS Subdomains**
 
 **4. Advanced Configuration**
 
@@ -745,10 +830,10 @@ proxy_request_buffering off;
 
 **NPM Features**
 
-- 🔒 Automatic certificate application and renewal
-- 🔧 Graphical interface for easy multi-service management
-- ⚡ Native HTTP/2 / HTTPS support
-- 🚀 Ideal for Docker container deployments
+- Automatic certificate application and renewal
+- Graphical interface for easy multi-service management
+- Native HTTP/2 / HTTPS support
+- Ideal for Docker container deployments
 
 ---
 
@@ -756,7 +841,7 @@ Both solutions are suitable for production deployment. If you use a Docker envir
 
 ---
 
-## 💡 Usage Recommendations
+## Usage Recommendations
 
 ### Account Management
 
@@ -773,7 +858,7 @@ Both solutions are suitable for production deployment. If you use a Docker envir
 
 ---
 
-## 🆘 What to Do When You Encounter Problems?
+## Troubleshooting
 
 ### Self-troubleshooting
 
@@ -790,7 +875,7 @@ Both solutions are suitable for production deployment. If you use a Docker envir
 
 ---
 
-## 📄 License
+## License
 
 This project is licensed under the [MIT License](LICENSE).
 
@@ -803,6 +888,6 @@ The original copyright notice `Copyright (c) 2025 Wesley Liddick` and full MIT l
 
 <div align="center">
 
-**🤝 Feel free to submit Issues for problems, welcome PRs for improvement suggestions**
+** Feel free to submit Issues for problems, welcome PRs for improvement suggestions**
 
 </div>
